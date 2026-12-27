@@ -1,0 +1,18 @@
+# KAIRO 7.1 — core runtime dependencies (deliberately small, CPU-only, pip-installable)
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6
+httpx>=0.27
+numpy>=1.26,<2.3
+psutil>=5.9
+python-multipart>=0.0.9
+pyyaml>=6.0
+
+# --- OPTIONAL / provider extras (install only when needed) ---
+# Local GGUF inference on machines that DO allow weight downloads:
+#   llama-cpp-python>=0.2.79
+# Hosted OpenAI-compatible endpoint (vLLM / Ollama / TGI / SGLang): none — uses httpx.
+# GPU fine-tuning of real 1.5B-7B models (not possible on the 3.8GB sandbox CPU):
+#   torch --index-url https://download.pytorch.org/whl/cu121
+#   peft transformers datasets accelerate bitsandbytes trl
+pytest>=8.0  # used by test_run for Python projects

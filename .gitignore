@@ -1,0 +1,28 @@
+# ---- KAIRO 7.1 ----
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.DS_Store
+
+# Runtime data (regenerable, never source of truth)
+data/
+# Trained checkpoints are reproducible artefacts (~4 MB each), not source:
+#   make train   (~5 min on 2 vCPU) regenerates models/nano-1/
+models/*
+!models/.gitkeep
+corpus/kairo_corpus_v1.txt
+projects/*
+!projects/.gitkeep
+workspaces/*
+!workspaces/.gitkeep
+exports/
+logs/
+*.log
+
+# Secrets — never commit
+.env
+.env.*
+!env.example
+secret.key
+*.pem
