@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080a0d">
+<title>KAIRO 7.1 — Autonomous Intelligence System</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b0f14'/><path d='M9 8v16M23 8L12 16l11 8' stroke='%235eead4' stroke-width='2.5' fill='none' stroke-linecap='round'/></svg>">
+</head>
+<body>
+
+<!-- ============================ auth ============================ -->
+<section id="auth" class="auth hidden">
+  <div class="auth-card">
+    <div class="mark">
+      <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="#0f1a19"/>
+        <path d="M9 8v16M23 8L12 16l11 8" stroke="#5eead4" stroke-width="2.5"
+              fill="none" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <div class="brand">KAIRO <span class="ver">7.1</span></div>
+        <div class="tagline">Autonomous Intelligence System</div>
+      </div>
+    </div>
+    <h1>Sign in to your system</h1>
+    <p class="muted">KAIRO is a private, self-hosted agent platform. Use the owner API key created
+      on first boot — it is stored in <code>data/bootstrap_key.txt</code> on the server.</p>
+    <form id="login-form">
+      <label for="api-key">Owner API key</label>
+      <input id="api-key" type="password" autocomplete="off" placeholder="kairo_…" required>
+      <button class="primary" type="submit">Unlock KAIRO</button>
+    </form>
+    <p id="auth-error" class="error hidden"></p>
+    <p class="fineprint">Created by TAVEN STUDIOS · CEO: Vaishnav Gupta and the TAVEN STUDIOS team.</p>
+  </div>
+</section>
+
+<!-- ============================ shell ============================ -->
+<div id="shell" class="shell hidden">
+  <header class="topbar">
+    <button id="nav-toggle" class="icon-btn" aria-label="Toggle navigation">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 7h16M4 12h16M4 17h16"
+        stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+    </button>
+    <div class="brand-block">
+      <span class="brand">KAIRO <span class="ver">7.1</span></span>
+      <span class="tagline hide-sm">Autonomous Intelligence System</span>
+    </div>
+    <div class="topbar-right">
+      <button id="model-chip" class="chip" title="Active model — click for details">
+        <span class="dot" id="model-dot"></span><span id="model-name">model</span>
+      </button>
+      <span id="tier-badge" class="badge">demo</span>
+    </div>
+  </header>
+
+  <aside id="sidebar" class="sidebar">
+    <nav>
+      <button class="nav-item active" data-view="chat">
+        <span class="ico">◍</span><span>Agent</span>
+      </button>
+      <button class="nav-item" data-view="projects">
+        <span class="ico">▦</span><span>Projects</span>
+      </button>
+      <button class="nav-item" data-view="memory">
+        <span class="ico">◎</span><span>Memory</span>
+      </button>
+      <button class="nav-item" data-view="lab">
+        <span class="ico">⌁</span><span>Lab</span>
+      </button>
+      <button class="nav-item" data-view="system">
+        <span class="ico">⚙</span><span>System</span>
+      </button>
+    </nav>
+    <div class="sidebar-foot">
+      <div id="who" class="who">—</div>
+      <button id="logout" class="ghost small">Sign out</button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <!-- ---------------------------- chat ---------------------------- -->
+    <section id="view-chat" class="view active">
+      <div class="chat-grid">
+        <div class="chat-column">
+          <div id="thread" class="thread">
+            <div class="empty-state" id="chat-empty">
+              <div class="hero-mark">KAIRO <span class="ver">7.1</span></div>
+              <p class="muted">Tell KAIRO what to build. In Agent mode it creates real projects,
+                runs them, tests them and gives you a live preview.</p>
+              <div class="suggestions">
+                <button data-suggest="Build me a landing page for a coffee subscription service">
+                  Build a landing page</button>
+                <button data-suggest="Make a playable browser game and start the preview">
+                  Make a playable game</button>
+                <button data-suggest="Build a Python CLI tool that analyses a text file and test it">
+                  Build a tested Python CLI</button>
+                <button data-suggest="Create an API service with a small frontend and run the tests">
+                  Create an API service</button>
+              </div>
+            </div>
+          </div>
+          <div class="composer-wrap">
+            <div id="approval-slot"></div>
+            <form id="composer" class="composer">
+              <div class="composer-top">
+                <div class="mode-switch" role="group" aria-label="Mode">
+                  <button type="button" class="mode active" data-mode="agent">Agent</button>
+                  <button type="button" class="mode" data-mode="chat">Chat</button>
+                </div>
+                <select id="project-select" aria-label="Project"></select>
+                <button type="button" id="new-project" class="ghost small">+ project</button>
+              </div>
+              <textarea id="prompt" rows="1" placeholder="Ask KAIRO to build, fix, research or run something…"></textarea>
+              <div class="composer-actions">
+                <span id="composer-hint" class="fineprint">Agent mode executes real tools.</span>
+                <button type="button" id="stop-btn" class="ghost hidden">Stop</button>
+                <button type="submit" id="send-btn" class="primary">Send</button>
+              </div>
+            </form>
+          </div>
+        </div>
+        <aside class="run-panel" id="run-panel">
+          <div class="panel-head">
+            <h2>Run</h2>
+            <span id="run-state" class="badge muted-badge">idle</span>
+          </div>
+          <div id="plan-progress" class="progress hidden">
+            <div class="bar"><span id="progress-fill"></span></div>
+            <div id="progress-label" class="fineprint">0/0 steps</div>
+          </div>
+          <div id="steps" class="steps"></div>
+          <div id="preview-box" class="preview-box hidden">
+            <div class="panel-head">
+              <h3>Live preview</h3>
+              <div class="row-inline">
+                <button id="preview-reload" class="ghost small">Reload</button>
+                <a id="preview-open" class="ghost small" target="_blank" rel="noopener">Open</a>
+              </div>
+            </div>
+            <iframe id="preview-frame" title="Project preview" loading="lazy"></iframe>
+          </div>
+          <div id="verification" class="verification hidden"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- -------------------------- projects -------------------------- -->
+    <section id="view-projects" class="view">
+      <div class="view-head">
+        <h1>Projects</h1>
+        <div class="row-inline">
+          <input id="new-project-name" placeholder="Project name">
+          <button id="create-project" class="primary small">Create</button>
+        </div>
+      </div>
+      <div class="projects-grid">
+        <div id="project-list" class="project-list"></div>
+        <div id="project-detail" class="project-detail">
+          <p class="muted">Select a project to inspect its files, run it and view the preview.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- --------------------------- memory --------------------------- -->
+    <section id="view-memory" class="view">
+      <div class="view-head"><h1>Memory</h1>
+        <button id="wipe-memory" class="ghost small">Delete all</button></div>
+      <p class="muted small-pad">Memory is scoped to you, never shared across users, and never stores
+        credentials. KAIRO refuses anything that looks like a secret.</p>
+      <form id="memory-form" class="card-form">
+        <input id="memory-input" placeholder="Something KAIRO should remember…" required>
+        <select id="memory-kind">
+          <option value="fact">fact</option><option value="preference">preference</option>
+          <option value="decision">decision</option><option value="project">project</option>
+        </select>
+        <button class="primary small" type="submit">Add</button>
+      </form>
+      <div id="memory-list" class="list"></div>
+    </section>
+
+    <!-- ----------------------------- lab ---------------------------- -->
+    <section id="view-lab" class="view">
+      <div class="view-head"><h1>Learning Lab</h1>
+        <button id="run-eval" class="primary small">Run evaluation</button></div>
+      <div id="lab-status" class="grid-cards"></div>
+      <div class="card">
+        <h2>Train a model</h2>
+        <p class="muted">Runs a real optimisation loop as a subprocess and writes checkpoints.
+          A worse run never replaces a better checkpoint.</p>
+        <div class="row-inline">
+          <select id="train-preset">
+            <option value="nano-1">nano-1 (128d · 4L · ~1.07M params)</option>
+            <option value="nano-tiny">nano-tiny (48d · 2L · fast)</option>
+          </select>
+          <select id="train-mode">
+            <option value="full">full fine-tune</option>
+            <option value="lora">LoRA adapters</option>
+          </select>
+          <input id="train-steps" type="number" value="200" min="1" max="4000" style="max-width:110px">
+          <button id="train-btn" class="primary small">Start training</button>
+        </div>
+        <pre id="train-log" class="log hidden"></pre>
+      </div>
+      <div class="card"><h2>Benchmarks</h2>
+        <p class="muted">Stored with model id and configuration. A system score reflects runtime
+          correctness, not model intelligence — that distinction is shown in every row.</p>
+        <div id="benchmarks" class="list"></div>
+      </div>
+    </section>
+
+    <!-- ---------------------------- system -------------------------- -->
+    <section id="view-system" class="view">
+      <div class="view-head"><h1>System</h1>
+        <button id="refresh-system" class="ghost small">Refresh</button></div>
+      <div id="system-grid" class="grid-cards"></div>
+      <div class="card" id="attach-card">
+        <h2>Attach a stronger model</h2>
+        <p class="muted">This sandbox has no GPU and cannot reach any model-weight host, so only the
+          in-repo model is loaded. KAIRO will use real weights the moment they exist — no code
+          changes. Both paths write zero proprietary lock-in.</p>
+        <ol class="muted">
+          <li><b>Local GGUF</b> — drop a file in <code>models/</code> (e.g.
+            <code>Qwen2.5-1.5B-Instruct-Q4_K_M.gguf</code>), install
+            <code>llama-cpp-python</code>, restart KAIRO. On a 3.8 GiB box, 1.5B–3B Q4 is the safe
+            ceiling; see <code>docs/MODEL_SELECTION.md</code> for the measured fit table.</li>
+          <li><b>Self-hosted endpoint</b> — run vLLM/Ollama/SGLang on hardware you control and set
+            <code>KAIRO_OPENAI_URL</code>. KAIRO speaks the OpenAI-compatible protocol.</li>
+        </ol>
+      </div>
+      <div class="card"><h2>Tools</h2><div id="tools-list" class="list"></div></div>
+      <div class="card"><h2>Audit log</h2><pre id="audit-log" class="log">owner only</pre></div>
+    </section>
+  </main>
+
+  <nav class="mobile-nav">
+    <button class="mnav active" data-view="chat"><span>◍</span>Agent</button>
+    <button class="mnav" data-view="projects"><span>▦</span>Projects</button>
+    <button class="mnav" data-view="memory"><span>◎</span>Memory</button>
+    <button class="mnav" data-view="lab"><span>⌁</span>Lab</button>
+    <button class="mnav" data-view="system"><span>⚙</span>System</button>
+  </nav>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>
