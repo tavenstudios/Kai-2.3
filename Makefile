@@ -1,0 +1,61 @@
+# KAIRO 7.1 — development & operations entry points.
+# Created by TAVEN STUDIOS. Every target below runs a real command.
+PY ?= .venv/bin/python
+PIP ?= .venv/bin/pip
+
+.PHONY: help setup run test train eval audit corpus checkpoint clean distclean
+
+help:
+	@echo "KAIRO 7.1 — make targets"
+	@echo "  setup      create .venv and install dependencies"
+	@echo "  run        serve the product on 0.0.0.0:8000"
+	@echo "  test       run the full test suite"
+	@echo "  corpus     build the deterministic training corpus"
+	@echo "  train      train the in-repo nano model (real optimisation run)"
+	@echo "  eval       run the evaluation suite and store a benchmark row"
+	@echo "  audit      print the environment capability report"
+	@echo "  checkpoint show the current model checkpoint metadata"
+	@echo "  clean      remove caches (keeps data/, models/, projects/)"
+	@echo "  distclean  remove caches AND generated data/models/projects"
+
+setup:
+	python3 -m venv .venv
+	$(PIP) install --upgrade pip
+	$(PIP) install -r requirements.txt
+
+run:
+	$(PY) -m uvicorn kairo.api.app:app --host 0.0.0.0 --port $${KAIRO_PORT:-8000}
+
+test:
+	$(PY) -m pytest tests -q
+
+corpus:
+	$(PY) -m kairo.lab.corpus
+
+train:
+	ulimit -v 1600000 2>/dev/null || true; \
+	$(PY) -m kairo.lab.train --preset nano-1 --steps $${STEPS:-900} --batch $${BATCH:-6}
+
+eval:
+	$(PY) -m kairo.lab.eval --suite $${SUITE:-core}
+
+checkpoint:
+	@$(PY) -c "import json,pathlib; p=pathlib.Path('models/nano-1/model.npz.json'); \
+	print(json.dumps(json.loads(p.read_text()), indent=2) if p.exists() else 'no checkpoint yet — run make train')"
+
+audit:
+	@echo "CPU:  $$(nproc) vCPU  |  $$(lscpu | sed -n 's/Model name: *//p' | head -1)"
+	@echo "RAM:  $$(free -h | awk '/^Mem:/{print $$2" total, "$$7" available"}')"
+	@echo "DISK: $$(df -h / | awk 'NR==2{print $$4" free of "$$2}')"
+	@echo "GPU:  $$(command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name --format=csv,noheader || echo none)"
+	@echo "PY:   $$($(PY) -V)"
+	@for u in https://pypi.org https://github.com https://huggingface.co; do \
+	  printf '%-28s %s\n' "$$u" "$$(curl -s -o /dev/null -m 8 -w '%{http_code}' $$u)"; done
+
+clean:
+	find . -name __pycache__ -type d -prune -exec rm -rf {} +
+	rm -rf .pytest_cache
+	find projects -name '.kairo_exec_*.py' -delete 2>/dev/null || true
+
+distclean: clean
+	rm -rf data models projects exports logs corpus/kairo_corpus_v1.txt
