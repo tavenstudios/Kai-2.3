@@ -14,6 +14,7 @@ help:
 	@echo "  train      train the in-repo nano model (real optimisation run)"
 	@echo "  eval       run the evaluation suite and store a benchmark row"
 	@echo "  audit      print the environment capability report"
+	@echo "  key        print the owner API key for the sign-in screen"
 	@echo "  checkpoint show the current model checkpoint metadata"
 	@echo "  clean      remove caches (keeps data/, models/, projects/)"
 	@echo "  distclean  remove caches AND generated data/models/projects"
@@ -38,6 +39,12 @@ train:
 
 eval:
 	$(PY) -m kairo.lab.eval --suite $${SUITE:-core}
+
+key:
+	@if [ -f data/bootstrap_key.txt ]; then \
+	  echo "Owner API key (paste into the sign-in screen):"; \
+	  sed -n 's/^key: //p' data/bootstrap_key.txt; \
+	else echo "No key yet — start KAIRO once (make run) and it will create one."; fi
 
 checkpoint:
 	@$(PY) -c "import json,pathlib; p=pathlib.Path('models/nano-1/model.npz.json'); \
