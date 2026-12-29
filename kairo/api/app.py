@@ -41,7 +41,8 @@ from .auth import (COOKIE_NAME, bootstrap_owner, check_rate, current_user,
 
 log = get_logger("kairo.api")
 
-APP_START = time.time()
+# Monotonic, not wall-clock: sandbox time can jump and produce absurd uptimes.
+APP_START = time.monotonic()
 ACTIVE_TURNS: dict[str, threading.Event] = {}
 TURN_LOCK = threading.Lock()
 
@@ -242,7 +243,7 @@ def manifest() -> Response:
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok", "product": PRODUCT_NAME, "version": VERSION,
-            "org": ORG, "uptime": round(time.time() - APP_START, 1),
+            "org": ORG, "uptime": round(time.monotonic() - APP_START, 1),
             "active_model": registry.active_id, "tier": registry.active_tier()}
 
 
@@ -757,7 +758,7 @@ def system(request: Request) -> dict:
                  "disk_free": human_bytes(du.free), "gpu": gpu,
                  "platform": os.uname().sysname + " " + os.uname().machine},
         "runtime": {"python": os.sys.version.split()[0], "product": PRODUCT_NAME,
-                    "version": VERSION, "uptime": round(time.time() - APP_START, 1),
+                    "version": VERSION, "uptime": round(time.monotonic() - APP_START, 1),
                     "optional_dependencies": optional},
         "models": registry.list(), "active_model": registry.active_id,
         "network_policy": {"shell": settings.security.allow_shell,

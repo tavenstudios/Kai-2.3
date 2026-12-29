@@ -131,6 +131,7 @@ corpus/manifest.json          (provenance + SHA-256 of the generated corpus)
 | 7 | Preview servers capped at 4 (LRU evicted) | by design | protects a 3.8 GiB host |
 | 8 | `bash -c` + pinned PATH is required for project commands | fixed | a login shell reset PATH to `/usr/bin` and broke pytest/uvicorn |
 | 9 | `preexec_fn` double-`setsid` killed every subprocess | fixed | found by end-to-end agent run, now covered by tests |
+| 11 | Uptime used wall-clock time and reported ~40 h after a sandbox clock jump | fixed | now `time.monotonic()`; verified 3.2 s on a fresh boot |
 | 10 | No headless browser automation | limitation | "browser agent" is preview + proxied interaction in this sandbox |
 
 ## 8. Missing infrastructure (blocked, not hidden)
