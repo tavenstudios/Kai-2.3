@@ -25,13 +25,25 @@ function toast(msg, ms = 3200) {
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
+/* Session token kept in localStorage. Cookies are the primary mechanism, but they are
+   blocked inside third-party iframes and under strict privacy settings — the bearer
+   header keeps sign-in working there. */
+const TOKEN_KEY = 'kairo.session';
+function readToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (_) { return ''; } }
+function writeToken(t) {
+  try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch (_) {}
+}
+
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-    ...opts,
-  });
-  if (res.status === 401) { showAuth(); throw new Error('not authenticated'); }
+  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  const tok = readToken();
+  if (tok) headers.Authorization = `Bearer ${tok}`;
+  const res = await fetch(path, { credentials: 'same-origin', ...opts, headers });
+  if (res.status === 401) {
+    if (path !== '/api/auth/login') writeToken('');
+    showAuth();
+    throw new Error('not authenticated');
+  }
   const ct = res.headers.get('content-type') || '';
   const body = ct.includes('application/json') ? await res.json() : await res.text();
   if (!res.ok) {
@@ -61,23 +73,47 @@ function showShell() { $('#auth').classList.add('hidden'); $('#shell').classList
 
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const err = $('#auth-error'); err.classList.add('hidden');
+  const err = $('#auth-error');
+  const btn = $('#login-btn');
+  const label = btn ? btn.textContent : '';
+  err.classList.add('hidden');
+  if (btn) { btn.disabled = true; btn.textContent = 'Unlocking…'; }
   try {
-    await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ api_key: $('#api-key').value }) });
-    await boot();
+    let res;
+    try {
+      res = await fetch('/api/auth/login', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: $('#api-key').value.trim() }),
+      });
+    } catch (netErr) {
+      throw new Error('Cannot reach KAIRO — the server may still be starting.');
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `sign-in failed (HTTP ${res.status})`);
+    if (body.token) writeToken(body.token);
+    const ok = await boot();
+    if (!ok) {
+      throw new Error('The key was accepted, but the session did not stick. '
+        + 'Allow cookies or site storage for this page and try again.');
+    }
   } catch (ex) {
-    err.textContent = ex.message; err.classList.remove('hidden');
+    err.textContent = ex.message;
+    err.classList.remove('hidden');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label; }
   }
 });
 $('#logout').addEventListener('click', async () => {
   try { await api('/api/auth/logout', { method: 'POST' }); } catch (_) {}
+  writeToken('');
   location.reload();
 });
 
 /* ------------------------------------------------------------------ booting */
 async function boot() {
   let session;
-  try { session = await api('/api/session'); } catch (_) { showAuth(); return; }
+  try { session = await api('/api/session'); } catch (_) { showAuth(); return false; }
   state.session = session;
   state.user = session.user;
   state.models = session.models;
@@ -88,6 +124,7 @@ async function boot() {
   await loadProjects();
   await ensureConversation();
   switchView('chat');
+  return true;
 }
 function renderModelChip() {
   const m = state.models.find(x => x.id === state.activeModel) || state.models[0] || {};

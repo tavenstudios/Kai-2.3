@@ -53,7 +53,7 @@ and partially blocked by infrastructure
 
 ```
 $ .venv/bin/python -m pytest tests -q
-97 passed, 5 warnings in 2.78s
+99 passed, 5 warnings in 2.74s
 ```
 
 Coverage by file:
@@ -131,6 +131,7 @@ corpus/manifest.json          (provenance + SHA-256 of the generated corpus)
 | 7 | Preview servers capped at 4 (LRU evicted) | by design | protects a 3.8 GiB host |
 | 8 | `bash -c` + pinned PATH is required for project commands | fixed | a login shell reset PATH to `/usr/bin` and broke pytest/uvicorn |
 | 9 | `preexec_fn` double-`setsid` killed every subprocess | fixed | found by end-to-end agent run, now covered by tests |
+| 12 | Sign-in silently bounced back inside an iframe: `SameSite=lax` cookie dropped, and the bearer path only accepted API keys | fixed | login now returns a session token usable as `Authorization: Bearer`; cookie flags follow the transport (`None;Secure` on https); two tests added |
 | 11 | Uptime used wall-clock time and reported ~40 h after a sandbox clock jump | fixed | now `time.monotonic()`; verified 3.2 s on a fresh boot |
 | 10 | No headless browser automation | limitation | "browser agent" is preview + proxied interaction in this sandbox |
 

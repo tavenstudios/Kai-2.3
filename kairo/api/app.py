@@ -36,7 +36,7 @@ from ..runtime.sandbox import Executor, Workspace
 from ..runtime.tools.base import registry as tool_registry
 from ..runtime.tools.project import read_meta
 from ..util import audit, clamp_text, get_logger, human_bytes, now_iso, safe_relpath
-from .auth import (COOKIE_NAME, bootstrap_owner, check_rate, current_user,
+from .auth import (COOKIE_NAME, bootstrap_owner, check_rate, cookie_policy, current_user,
                    issue_session, logout, try_user)
 
 log = get_logger("kairo.api")
@@ -208,26 +208,31 @@ def sse_stream(producer, cancel_key: str, user: dict) -> Iterator[str]:
 
 
 # --------------------------------------------------------------------- pages
+# No build step means no content hashes, so the browser must revalidate on every load;
+# otherwise a fixed client can stay hidden behind a heuristically cached copy.
+_NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
+
+
 @app.get("/", response_class=HTMLResponse)
 def index() -> Response:
     page = settings.paths.web / "index.html"
     if not page.exists():
         return HTMLResponse("<h1>KAIRO UI missing</h1>", status_code=500)
-    return HTMLResponse(page.read_text(encoding="utf-8"))
+    return HTMLResponse(page.read_text(encoding="utf-8"), headers=_NO_CACHE)
 
 
 @app.get("/app.js")
 def app_js() -> Response:
     p = settings.paths.web / "app.js"
     return Response(p.read_text(encoding="utf-8") if p.exists() else "",
-                    media_type="application/javascript")
+                    media_type="application/javascript", headers=_NO_CACHE)
 
 
 @app.get("/styles.css")
 def styles() -> Response:
     p = settings.paths.web / "styles.css"
     return Response(p.read_text(encoding="utf-8") if p.exists() else "",
-                    media_type="text/css")
+                    media_type="text/css", headers=_NO_CACHE)
 
 
 @app.get("/manifest.webmanifest")
@@ -248,22 +253,29 @@ def health() -> dict:
 
 
 @app.post("/api/auth/login")
-def login(body: LoginBody, response: Response) -> dict:
+def login(body: LoginBody, request: Request, response: Response) -> dict:
     user = store.user_by_key(body.api_key.strip())
     if not user:
         audit("auth.login_failed", actor="anonymous", reason="bad key")
         raise HTTPException(401, "invalid API key")
     token, cookie = issue_session(user)
-    response.set_cookie(cookie, token, httponly=True, samesite="lax", max_age=14 * 86400,
-                        secure=False)
+    response.set_cookie(cookie, token, httponly=True, max_age=14 * 86400,
+                        path="/", **cookie_policy(request))
     audit("auth.login", actor=user["id"])
-    return {"ok": True, "user": {"id": user["id"], "name": user["name"], "role": user["role"]}}
+    # The token is also returned so the client can authenticate with a bearer header
+    # when the browser refuses the cookie (third-party iframe / strict privacy mode).
+    return {"ok": True, "token": token,
+            "user": {"id": user["id"], "name": user["name"], "role": user["role"]}}
 
 
 @app.post("/api/auth/logout")
 def logout_route(request: Request, response: Response) -> dict:
-    logout(request.cookies.get(COOKIE_NAME, ""))
-    response.delete_cookie(COOKIE_NAME)
+    token = request.cookies.get(COOKIE_NAME, "")
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+    logout(token)
+    response.delete_cookie(COOKIE_NAME, path="/")
     return {"ok": True}
 
 

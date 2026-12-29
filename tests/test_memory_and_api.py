@@ -92,6 +92,40 @@ def test_login_and_session(api_client):
     assert "tools" in body
 
 
+def test_session_token_works_without_cookies(api_client):
+    """The browser fallback: a bearer session token must work with cookies cleared.
+
+    This is the fix for sign-in failing inside a third-party preview iframe, where
+    SameSite=lax cookies are dropped.
+    """
+    api_client.cookies.clear()
+    r = api_client.post("/api/auth/login", json={"api_key": "kairo_test_key_" + "x" * 24})
+    token = r.json()["token"]
+    assert token
+    api_client.cookies.clear()
+    fresh = type(api_client)(app=api_client.app)
+    fresh.headers.update({"Authorization": f"Bearer {token}"})
+    assert fresh.get("/api/session").status_code == 200
+    assert fresh.get("/api/projects").status_code == 200
+    # logout through the same channel revokes the token
+    assert fresh.post("/api/auth/logout").status_code == 200
+    assert fresh.get("/api/session").status_code == 401
+
+
+def test_cookie_flags_match_the_transport(api_client):
+    """https gets SameSite=None; Secure (works in iframes); plain http keeps Lax."""
+    api_client.cookies.clear()
+    secure = api_client.post("/api/auth/login",
+                             json={"api_key": "kairo_test_key_" + "x" * 24},
+                             headers={"x-forwarded-proto": "https"})
+    raw = secure.headers["set-cookie"].lower()
+    assert "secure" in raw and "samesite=none" in raw, raw
+    api_client.cookies.clear()
+    plain = api_client.post("/api/auth/login", json={"api_key": "kairo_test_key_" + "x" * 24})
+    raw2 = plain.headers["set-cookie"].lower()
+    assert "samesite=lax" in raw2 and "secure" not in raw2, raw2
+
+
 def test_project_crud_and_ownership(api_client):
     _login(api_client)
     created = api_client.post("/api/projects", json={"name": "API Test Project"}).json()

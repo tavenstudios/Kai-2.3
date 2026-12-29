@@ -80,10 +80,13 @@ def current_user(request: Request) -> dict:
         key = request.headers["x-api-key"].strip()
 
     if key:
-        user = store.user_by_key(key)
+        # Accept both an API key and a session token: the session token is what the
+        # browser client stores when cookies are unavailable (e.g. inside a
+        # third-party preview iframe).
+        user = _session_user(key) or store.user_by_key(key)
         if user:
             return user
-        raise HTTPException(401, "invalid API key")
+        raise HTTPException(401, "invalid credential")
 
     token = request.cookies.get(COOKIE_NAME, "")
     if token:
@@ -104,6 +107,20 @@ def try_user(request: Request) -> dict | None:
         return current_user(request)
     except HTTPException:
         return None
+
+
+def cookie_policy(request: Request) -> dict:
+    """Cookie flags that actually work for this request.
+
+    SameSite=None is required for the cookie to survive inside a cross-site iframe, and
+    browsers only accept it together with Secure. SameSite=Lax remains the safe default
+    for plain-http local use, where Secure cookies would be discarded.
+    """
+    forwarded = (request.headers.get("x-forwarded-proto", "") or "").split(",")[0].strip()
+    https = forwarded == "https" or request.url.scheme == "https"
+    if https:
+        return {"samesite": "none", "secure": True}
+    return {"samesite": "lax", "secure": False}
 
 
 def logout(token: str) -> None:

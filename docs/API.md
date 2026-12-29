@@ -8,6 +8,11 @@ Base URL: `http://<host>:8000`. All `/api/*` routes except `/api/health` and
 curl -H "Authorization: Bearer $KAIRO_KEY" http://localhost:8000/api/session
 
 # Or exchange the key for a session cookie (what the UI does)
+# The same session token also works as a bearer credential — no cookies needed:
+curl -s -X POST http://localhost:8000/api/auth/login -d '{"api_key":"..."}' \
+  -H 'content-type: application/json' | jq -r .token       # → export as TOKEN
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/session
+
 curl -c jar -X POST http://localhost:8000/api/auth/login \
      -H 'content-type: application/json' -d "{\"api_key\":\"$KAIRO_KEY\"}"
 ```
@@ -17,7 +22,7 @@ curl -c jar -X POST http://localhost:8000/api/auth/login \
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | public liveness + product identity + active model |
-| POST | `/api/auth/login` | key → HttpOnly session cookie |
+| POST | `/api/auth/login` | key → HttpOnly session cookie **and** `{token}` in the body (bearer fallback for iframes / strict privacy modes) |
 | POST | `/api/auth/logout` | invalidate session |
 | GET | `/api/session` | user, product identity, models, tier, limits, tool count |
 | GET | `/api/system` | CPU/RAM/disk/GPU, runtime, optional deps, network policy, previews |
