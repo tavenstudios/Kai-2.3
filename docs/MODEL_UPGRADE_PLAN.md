@@ -178,7 +178,7 @@ without the existing tests continuing to pass.
 
 | WP | State | Evidence |
 |---|---|---|
-| WP1 GGUF runtime | **built, waiting for weights** | `gguf_meta.py` parser verified against spec-shaped files (6 tests incl. corrupt/truncated/unknown-version rejection, parameter count computed from the tensor directory); `llama-cpp-python` compiled from source into `.venv`; `GGUFProvider` loads lazily, reads its own metadata, streams |
+| WP1 GGUF runtime | **built and exercised, waiting for weights** | `gguf_meta.py` parser verified against spec-shaped files (6 tests incl. corrupt/truncated/unknown-version rejection, parameter count computed from the tensor directory); `llama-cpp-python` compiled from source into `.venv`; `GGUFProvider` loads lazily, reads its own metadata, streams |
 | WP2 hosted adapter | **done, verified against a live socket** | retries on 5xx with backoff, fast-fail on 4xx, `/models` + generation health probe, honest `available`; tested against a real local HTTP server incl. 500, malformed and unreachable cases |
 | WP3 runtime attach | **done** | `POST /api/models/attach`, `/rescan`, `DELETE /api/models/{id}`; attached rows persist in SQLite and rebuild the registry in place — proven by attaching over HTTP with no restart |
 | WP4 verification | **done** | 6 probes, critical-probe rule, per-probe raw output, fingerprint, measured tok/s; a chatty model is graded `unverified`, a compliant one `capable`, and the nano checkpoint is pinned to `demo` regardless of score |
@@ -197,6 +197,17 @@ tiers    -> kairo-nano-1 demo | attached-395ec576 capable
 
 The mock was removed once measured, so nothing untrue is left attached. The verification
 row remains in the audit history, keyed to the model id it graded.
+
+Runtime evidence (after the build finished):
+
+```
+$ .venv/bin/python -c "from kairo.core.gguf import llama_cpp_available; print(llama_cpp_available())"
+(True, 'llama-cpp-python importable')            # llama-cpp-python 0.3.38, built from source
+POST /api/models/rescan    -> gguf-synthetic-probe  tier=unverified
+   metadata from the file  -> 32,768 params · F16 · ctx 2048 · apache-2.0
+GET  /api/models/health    -> ok:false  "failed to load model from file" (no tensor data)
+GET  /api/health           -> 200       (a corrupt file cannot take the platform down)
+```
 
 **Still unproven, and labelled as such in the product:** inference from real weights. No
 GGUF file exists in this sandbox and no weight host is reachable. The first file placed in

@@ -16,8 +16,10 @@ and partially blocked by infrastructure
 | Reverse-mode autograd (NumPy) | `kairo/core/autograd.py` | ✅ gradient-checked |
 | Decoder-only transformer + training ops | `kairo/core/nano.py` | ✅ trained, checkpointed |
 | Byte-level BPE tokenizer + chat template | `kairo/core/tokenizer.py` | ✅ lossless round-trip |
-| Provider interface (3 providers) | `kairo/core/{base,nano_provider,gguf,openai_compat}.py` | ✅ |
-| Model registry, switching, health, tiers | `kairo/core/registry.py` | ✅ |
+| Provider interface (3 providers) | `kairo/core/{base,nano_provider,gguf,openai_compat}.py` | ✅ hosted verified live; GGUF awaiting weights |
+| GGUF container reader (metadata from the file) | `kairo/core/gguf_meta.py` | ✅ spec-tested |
+| Capability verification battery | `kairo/lab/verify.py` | ✅ 6 graded probes |
+| Model registry, tiers, attach/rescan/verify | `kairo/core/registry.py` | ✅ runtime attach |
 | Intent + requirement extraction | `kairo/brain/intent.py` | ✅ 12 intents |
 | Planner (heuristic + validated model plans) | `kairo/brain/planner.py` | ✅ 11 recipes |
 | Executor (deps, retries, repair, cancel, checkpoints) | `kairo/brain/executor.py` | ✅ |
@@ -53,7 +55,7 @@ and partially blocked by infrastructure
 
 ```
 $ .venv/bin/python -m pytest tests -q
-99 passed, 5 warnings in 2.74s
+120 passed, 5 warnings in 10.7s
 ```
 
 Coverage by file:
@@ -64,7 +66,24 @@ Coverage by file:
 | `test_runtime_safety.py` | 12 | tokenizer fidelity; path traversal; backups; destructive-command gate; timeout; env sanitisation; real Python execution |
 | `test_tools.py` | 20 | every tool's claimed behaviour, incl. all 5 scaffolds, preview lifecycle, export, git |
 | `test_brain.py` | 20 | intent/routing, plan integrity, model-plan rejection, execution, cancellation, denied approval, verification |
-| `test_memory_and_api.py` | 39 | memory isolation/deletion/secrets; auth; RBAC; agent SSE; dataset validation; eval persistence |
+| `test_memory_and_api.py` | 41 | memory isolation/deletion/secrets; auth (cookie + bearer); RBAC; agent SSE; dataset validation; eval persistence |
+| `test_gguf_and_models.py` | 8 | GGUF container parsing: metadata, tensor-derived parameter count, arrays, corrupt/truncated/unknown-version rejection, resident estimate |
+| `test_model_upgrade.py` | 13 | hosted adapter against a real local HTTP server (stream, 500 retry, unreachable); probe battery pass/fail; tier earned only on verdict; fingerprint invalidation; admission refusal |
+
+## 3.5 Intelligence layer (upgraded this session)
+
+| Capability | State | Evidence |
+|---|---|---|
+| GGUF metadata from the file itself | ✅ | parameter count summed from the tensor directory; tested against spec-written files |
+| In-process GGUF inference | ✅ runtime built, ⏳ no weights | `llama-cpp-python 0.3.38` compiled from source; metadata-valid/weight-less file discovered → `unverified` → honest load failure with the server intact |
+| Hosted/self-hosted adapter | ✅ verified live | attach → health → verify → tier over real HTTP; retries, fast-fail, streaming |
+| Capability verification | ✅ | 6 probes; critical probes gate the verdict; raw output retained; fingerprint-bound |
+| Honest tiering | ✅ | third-party models start `unverified`; only a stored passing verdict yields `capable`; nano is pinned to `demo` |
+| Runtime attach/detach | ✅ | no restart required; persisted in SQLite |
+
+The previous document's 2B resident estimate (2.1 GB) was wrong for planning: Unsloth
+publishes 3.5 GB. Corrected in `docs/MODEL_SELECTION.md` §10, which picks
+**Qwen3-1.7B-Instruct Q4_K_M** as the balanced target and **Qwen3.5-0.8B** as the floor.
 
 ## 4. Training run (real, not simulated)
 
@@ -127,6 +146,8 @@ corpus/manifest.json          (provenance + SHA-256 of the generated corpus)
 | 3 | Isolation is process-level, not a VM | accepted risk | documented in SECURITY.md §8, `Executor` is the substitution point |
 | 4 | Session store is in-memory | low | restart signs users out; API keys keep working |
 | 5 | Memory retrieval is lexical (hashed features) | known quality gap | neural encoder needs servable weights |
+| 13 | No third-party weights in this sandbox, so real-model inference remains unproven | infrastructure | every weight host returns HTTP 000; adapters are built and the GGUF path is exercised the moment a file appears |
+| 14 | llama-cpp-python must be compiled from source (no wheel for this platform) | build | ~40 min on 2 vCPU; now built here and scripted via `make runtime` |
 | 6 | Agent turns re-derive intent per turn | low | the active project is reused, plan history is per-turn |
 | 7 | Preview servers capped at 4 (LRU evicted) | by design | protects a 3.8 GiB host |
 | 8 | `bash -c` + pinned PATH is required for project commands | fixed | a login shell reset PATH to `/usr/bin` and broke pytest/uvicorn |
@@ -146,8 +167,8 @@ corpus/manifest.json          (provenance + SHA-256 of the generated corpus)
 
 ## 9. Next implementation tasks
 
-1. Attach Qwen3.5-2B Q4_K_M on a host that can fetch it, run `make eval`, promote tier only
-   on measured evidence.
+1. Place a GGUF in `models/` (owner decision: Qwen3-1.7B-Instruct Q4_K_M), press Rescan,
+   run Verify, and record the measured throughput and probe results in this document.
 2. Multi-turn project state and plan history surfaced in the UI.
 3. Repair loop with diff preview + automatic rollback on regression.
 4. Docker/Podman `Executor` driver when a socket exists.

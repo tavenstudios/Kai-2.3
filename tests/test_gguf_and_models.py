@@ -130,3 +130,48 @@ def test_resident_estimate_shows_its_arithmetic(tiny_gguf):
     assert est["estimate_bytes"] > est["weights_bytes"]
     assert "weights" in est["formula"]
     assert est["estimate_gb"] >= 0.29      # overhead alone is 300 MiB
+
+
+# ------------------------------------------------- provider behaviour with a real file
+def test_provider_reports_an_unloadable_file_honestly(tiny_gguf):
+    """A metadata-valid file with no tensor data must fail with a reason, not a crash."""
+    from kairo.core.base import ModelInfo
+    from kairo.core import gguf as gguf_mod
+
+    from kairo.core.base import TIER_UNVERIFIED
+    info = ModelInfo(id="tiny", label="tiny", provider="llama-cpp", params="?",
+                     context=2048, tier=TIER_UNVERIFIED)
+    prov = gguf_mod.GGUFProvider(tiny_gguf, info)
+    # metadata is still reported, because it is read from the container
+    assert prov.meta is not None and prov.meta.parameter_count == 3072
+    assert info.tier == TIER_UNVERIFIED
+
+    ok_runtime, _ = gguf_mod.llama_cpp_available()
+    if not ok_runtime:
+        pytest.skip("llama-cpp-python not installed in this environment")
+
+    assert prov.ensure_loaded() is False
+    assert "failed to load" in prov.blocked_reason.lower()
+    with pytest.raises(Exception):
+        prov.complete([{"role": "user", "content": "hi"}],
+                      __import__("kairo.core.base", fromlist=["GenerationConfig"])
+                      .GenerationConfig(max_tokens=2))
+    ok, detail = prov.health()
+    assert ok is False and detail
+
+
+def test_discovery_labels_new_files_unverified_not_capable(tmp_path, monkeypatch):
+    """Discovery must never confer capability: a file on disk is unproven until probed."""
+    from kairo.core import gguf as gguf_mod
+    from kairo.config import settings
+
+    p = _write_gguf(tmp_path / "models" / "candidate.gguf"
+                    if (tmp_path / "models").mkdir() or True else tmp_path / "x.gguf",
+                    [("general.architecture", STRING, _s("qwen3"))],
+                    [("blk.0.attn_q.weight", (8, 8), T_F32)])
+    monkeypatch.setattr(settings.paths, "models", tmp_path / "models", raising=False)
+    found = gguf_mod.discover_gguf_models()
+    assert found, "the file should be discovered"
+    _, info = found[0]
+    assert info.tier == "unverified"
+    assert info.supports_tools is False

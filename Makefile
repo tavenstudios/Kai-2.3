@@ -3,12 +3,13 @@
 PY ?= .venv/bin/python
 PIP ?= .venv/bin/pip
 
-.PHONY: help setup run test train eval audit corpus checkpoint clean distclean
+.PHONY: help setup runtime run test train eval audit corpus key checkpoint clean distclean
 
 help:
 	@echo "KAIRO 7.1 — make targets"
 	@echo "  setup      create .venv and install dependencies"
 	@echo "  run        serve the product on 0.0.0.0:8000"
+	@echo "  runtime    build the GGUF inference runtime (llama.cpp, ~40 min on 2 vCPU)"
 	@echo "  test       run the full test suite"
 	@echo "  corpus     build the deterministic training corpus"
 	@echo "  train      train the in-repo nano model (real optimisation run)"
@@ -23,6 +24,13 @@ setup:
 	python3 -m venv .venv
 	$(PIP) install --upgrade pip
 	$(PIP) install -r requirements.txt
+
+# GGUF inference needs llama.cpp bindings. There is no prebuilt wheel for this
+# platform, so KAIRO builds them from source with the pip-installable toolchain.
+runtime:
+	$(PIP) install cmake ninja
+	$(PIP) install llama-cpp-python
+	@$(PY) -c "import llama_cpp, kairo.core.gguf as g; print('runtime ok:', g.llama_cpp_available())"
 
 run:
 	$(PY) -m uvicorn kairo.api.app:app --host 0.0.0.0 --port $${KAIRO_PORT:-8000}

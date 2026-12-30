@@ -905,13 +905,8 @@ async function loadSystem() {
       $('#audit-log').textContent = a.events.slice(-25).map(e =>
         `${e.ts}  ${e.event}  ${e.actor || ''}  ${JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !['ts', 'event', 'actor'].includes(k)))).slice(0, 170)}`).join('\n') || '(empty)';
     } catch (_) { $('#audit-log').textContent = 'owner role required to read the audit log'; }
-    const models = s.models || [];
-    const capable = models.filter(m => m.tier === 'capable' && m.available);
-    if (capable.length) {
-      $('#attach-card').innerHTML = `<h2>Attached capable model</h2>
-        <p class="muted">${esc(capable[0].label)} is loaded and verified available. Switch models
-        from the header chip; capabilities are only advertised once benchmarks pass.</p>`;
-    }
+    // Nothing to patch here any more: the live model panel above renders tiers,
+    // metadata and verification state directly from /api/models.
   } catch (e) { toast(e.message); }
 }
 $('#refresh-system').addEventListener('click', loadSystem);
