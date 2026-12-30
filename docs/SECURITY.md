@@ -98,6 +98,16 @@ Approval-gated actions: `fs.delete`, `shell.destructive`, `preview.publish`,
 * Rate limiting: token bucket per identity (default 120 req/min), 429 with `Retry-After`.
 * Request bodies validated with pydantic models (length bounds on every field).
 
+## 7.1 Demo mode (`KAIRO_REQUIRE_AUTH=0`)
+
+Setting the flag disables the sign-in gate: requests resolve to the owner account, the
+UI skips the key card and shows a red **open access** badge, and `/api/health` reports
+`"auth": "open"`. It exists so an operator can evaluate the product without handling a
+key, and it is deliberately loud rather than silent. Never enable it on a host reachable
+by others — every tool, including shell execution and previews, is exposed. The switch
+lives in `.env` (gitignored) or the process environment; delete the line and restart to
+restore key authentication.
+
 ## 8. Known gaps (deliberate, documented)
 
 1. No multi-tenant isolation beyond path + row scoping (single-owner design).

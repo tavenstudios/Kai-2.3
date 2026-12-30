@@ -120,6 +120,8 @@ async function boot() {
   state.activeModel = session.active_model;
   showShell();
   $('#who').textContent = `${session.user.name} · ${session.user.role}`;
+  const open = $('#auth-mode');
+  if (open) open.classList.toggle('hidden', session.auth !== 'open');
   renderModelChip();
   await loadProjects();
   await ensureConversation();

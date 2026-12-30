@@ -245,11 +245,17 @@ def manifest() -> Response:
 
 
 # ------------------------------------------------------------------- identity
+def auth_mode() -> str:
+    """'key' = owner key required, 'open' = no sign-in (local demo only)."""
+    return "key" if settings.security.require_auth else "open"
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok", "product": PRODUCT_NAME, "version": VERSION,
             "org": ORG, "uptime": round(time.monotonic() - APP_START, 1),
-            "active_model": registry.active_id, "tier": registry.active_tier()}
+            "active_model": registry.active_id, "tier": registry.active_tier(),
+            "auth": auth_mode()}
 
 
 @app.post("/api/auth/login")
@@ -284,6 +290,7 @@ def session(request: Request) -> dict:
     user = _user_or_401(request)
     info = registry.get()
     return {
+        "auth": auth_mode(),
         "product": {"name": PRODUCT_NAME, "tagline": PRODUCT_TAGLINE, "org": ORG,
                     "ceo": CEO, "version": VERSION},
         "user": {"id": user["id"], "name": user["name"], "role": user["role"]},

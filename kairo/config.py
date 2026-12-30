@@ -12,6 +12,29 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("KAIRO_ROOT", Path(__file__).resolve().parent.parent)).resolve()
 
+def _load_dotenv(path: Path) -> None:
+    """Load KEY=VALUE pairs from .env without overriding the real environment.
+
+    Keeps deployment settings (and the demo switch) persistent across restarts
+    without adding a dependency. .env is gitignored; env.example is the template.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        name = name.strip()
+        value = value.strip().strip('"').strip("'")
+        if name and name not in os.environ:
+            os.environ[name] = value
+
+
+_load_dotenv(ROOT / ".env")
+
 PRODUCT_NAME = "KAIRO 7.1"
 PRODUCT_TAGLINE = "Autonomous Intelligence System"
 ORG = "TAVEN STUDIOS"
