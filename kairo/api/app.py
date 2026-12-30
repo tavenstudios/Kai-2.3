@@ -311,13 +311,77 @@ def session(request: Request) -> dict:
 @app.get("/api/models")
 def models(request: Request) -> dict:
     _user_or_401(request)
-    return {"models": registry.list(), "active": registry.active_id}
+    return registry.details()
 
 
 @app.get("/api/models/health")
 def models_health(request: Request, model_id: str = "", force: bool = False) -> dict:
     _user_or_401(request)
     return registry.health(model_id or None, force=force)
+
+
+class AttachBody(BaseModel):
+    base_url: str
+    model_name: str
+    api_key: str = ""
+    label: str = ""
+    context: int = 32768
+
+
+@app.post("/api/models/attach")
+def models_attach(request: Request, body: AttachBody) -> dict:
+    """Attach a self-hosted OpenAI-compatible endpoint at runtime (no restart)."""
+    user = _user_or_401(request)
+    try:
+        out = registry.attach_hosted(body.base_url, body.model_name, body.api_key,
+                                     body.label, body.context, created_by=user["id"])
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    audit("model.attach", actor=user["id"], url=body.base_url, model=body.model_name)
+    return out
+
+
+@app.post("/api/models/rescan")
+def models_rescan(request: Request) -> dict:
+    """Pick up GGUF files dropped into models/ or uploads/ without a restart."""
+    user = _user_or_401(request)
+    out = registry.rescan()
+    audit("model.rescan", actor=user["id"], models=len(out["models"]))
+    return out
+
+
+@app.post("/api/models/{model_id}/verify")
+def models_verify(model_id: str, request: Request) -> dict:
+    """Run the capability battery and store the verdict. Never assumed, always measured."""
+    user = _user_or_401(request)
+    try:
+        report = registry.verify(model_id)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    audit("model.verify", actor=user["id"], model=model_id,
+          verdict=report["verdict"], score=report["score"])
+    return report
+
+
+@app.get("/api/models/{model_id}/verification")
+def models_verification(model_id: str, request: Request) -> dict:
+    _user_or_401(request)
+    record = store.latest_verification(model_id)
+    if not record:
+        return {"model": model_id, "verified": False,
+                "detail": "no verification has been run for this model"}
+    return {"model": model_id, "verified": True, **record}
+
+
+@app.delete("/api/models/{model_id}")
+def models_delete(model_id: str, request: Request) -> dict:
+    user = _user_or_401(request)
+    try:
+        out = registry.forget(model_id)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    audit("model.detach", actor=user["id"], model=model_id)
+    return out
 
 
 @app.post("/api/models/active")

@@ -220,19 +220,22 @@
       <div class="view-head"><h1>System</h1>
         <button id="refresh-system" class="ghost small">Refresh</button></div>
       <div id="system-grid" class="grid-cards"></div>
-      <div class="card" id="attach-card">
-        <h2>Attach a stronger model</h2>
-        <p class="muted">This sandbox has no GPU and cannot reach any model-weight host, so only the
-          in-repo model is loaded. KAIRO will use real weights the moment they exist — no code
-          changes. Both paths write zero proprietary lock-in.</p>
-        <ol class="muted">
-          <li><b>Local GGUF</b> — drop a file in <code>models/</code> (e.g.
-            <code>Qwen2.5-1.5B-Instruct-Q4_K_M.gguf</code>), install
-            <code>llama-cpp-python</code>, restart KAIRO. On a 3.8 GiB box, 1.5B–3B Q4 is the safe
-            ceiling; see <code>docs/MODEL_SELECTION.md</code> for the measured fit table.</li>
-          <li><b>Self-hosted endpoint</b> — run vLLM/Ollama/SGLang on hardware you control and set
-            <code>KAIRO_OPENAI_URL</code>. KAIRO speaks the OpenAI-compatible protocol.</li>
-        </ol>
+      <div class="card" id="model-card">
+        <div class="view-head"><h2>Models</h2>
+          <button id="model-rescan" class="ghost small">Rescan models/</button></div>
+        <div id="runtime-report" class="muted small"></div>
+        <div id="model-list" class="list"></div>
+        <div id="verify-report" class="hidden"></div>
+        <form id="attach-form" class="stack" style="margin-top:14px">
+          <label for="attach-url">Attach a self-hosted endpoint (OpenAI-compatible)</label>
+          <input id="attach-url" placeholder="http://127.0.0.1:11434/v1" autocomplete="off">
+          <input id="attach-model" placeholder="served model name, e.g. qwen3:1.7b" autocomplete="off">
+          <input id="attach-key" type="password" placeholder="API key (optional)" autocomplete="off">
+          <div class="row">
+            <button class="primary small" type="submit">Attach endpoint</button>
+            <span class="muted small">or drop a <code>.gguf</code> into <code>models/</code> and press Rescan</span>
+          </div>
+        </form>
       </div>
       <div class="card"><h2>Tools</h2><div id="tools-list" class="list"></div></div>
       <div class="card"><h2>Audit log</h2><pre id="audit-log" class="log">owner only</pre></div>

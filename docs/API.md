@@ -81,6 +81,31 @@ Response is `text/event-stream`. Frame types:
 Keep-alive comments (`: keep-alive`) are sent every second while a tool runs, so proxies
 do not close idle connections.
 
+## Models (intelligence layer)
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/models` | every model with tier, metadata read from its GGUF file, runtime support, verification history |
+| POST | `/api/models/attach` | `{base_url, model_name, api_key?, label?, context?}` → attach an OpenAI-compatible endpoint at runtime (no restart) |
+| POST | `/api/models/rescan` | re-scan `models/` and `uploads/` for GGUF files |
+| POST | `/api/models/{id}/verify` | run the capability battery and store the verdict |
+| GET | `/api/models/{id}/verification` | latest stored verdict, or `verified:false` |
+| GET | `/api/models/health?model_id=&force=` | reachability **and** a generation probe, cached 20 s |
+| POST | `/api/models/active?model_id=` | switch the active model |
+| DELETE | `/api/models/{id}` | detach an attached endpoint (the in-repo checkpoint cannot be removed) |
+
+Tier semantics — the only three values the API ever returns:
+
+| Tier | Meaning |
+|---|---|
+| `demo` | the in-repo checkpoint; verifies the pipeline, is not instruction-capable |
+| `unverified` | real weights or endpoint present, capability not yet measured |
+| `capable` | passed the probe battery (`kairo/lab/verify.py`), verdict stored with fingerprint |
+
+`verify` returns every probe's raw output, its grade, the reason, the throughput measured
+during the run, and the model fingerprint the verdict applies to. A changed fingerprint
+invalidates the stored verdict automatically.
+
 ## Projects, files, previews
 
 | Method | Path | Purpose |

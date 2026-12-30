@@ -8,6 +8,7 @@ vendor — point KAIRO_OPENAI_URL at hardware you control.
 from __future__ import annotations
 
 import json
+import time
 from typing import Iterator, Sequence
 
 import httpx
@@ -20,11 +21,13 @@ log = get_logger("kairo.core.openai_compat")
 
 class OpenAICompatProvider(Provider):
     def __init__(self, info: ModelInfo, base_url: str, api_key: str = "",
-                 model_name: str = "", timeout: float = 180.0):
+                 model_name: str = "", timeout: float = 180.0, retries: int = 2):
         self.info = info
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model_name = model_name or info.id
+        self.timeout = timeout
+        self.retries = retries
 
     # ------------------------------------------------------------------ utils
     def _headers(self) -> dict:
@@ -50,14 +53,28 @@ class OpenAICompatProvider(Provider):
     # ------------------------------------------------------------- completion
     def complete(self, messages: Sequence[Message], cfg: GenerationConfig) -> str:
         url = f"{self.base_url}/chat/completions"
-        try:
-            with httpx.Client(timeout=160.0) as c:
-                r = c.post(url, headers=self._headers(),
-                           json=self._payload(messages, cfg, False))
-        except httpx.HTTPError as e:
-            raise ProviderError(f"endpoint unreachable: {e.__class__.__name__}: {e}") from e
-        if r.status_code >= 400:
-            raise ProviderError(f"endpoint returned HTTP {r.status_code}: {r.text[:400]}")
+        last = ""
+        for attempt in range(self.retries + 1):
+            try:
+                with httpx.Client(timeout=self.timeout) as c:
+                    r = c.post(url, headers=self._headers(),
+                               json=self._payload(messages, cfg, False))
+            except httpx.HTTPError as e:
+                last = f"endpoint unreachable: {e.__class__.__name__}: {e}"
+                if attempt < self.retries:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                raise ProviderError(last) from e
+            if r.status_code < 400:
+                break
+            last = f"endpoint returned HTTP {r.status_code}: {r.text[:300]}"
+            # 4xx other than 429 will not improve on retry — fail fast and honestly.
+            if r.status_code < 500 and r.status_code != 429:
+                raise ProviderError(last)
+            if attempt < self.retries:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            raise ProviderError(last)
         try:
             data = r.json()
             return data["choices"][0]["message"]["content"] or ""
@@ -68,7 +85,7 @@ class OpenAICompatProvider(Provider):
     def stream(self, messages: Sequence[Message], cfg: GenerationConfig) -> Iterator[str]:
         url = f"{self.base_url}/chat/completions"
         try:
-            with httpx.Client(timeout=httpx.Timeout(180.0, connect=15.0)) as c:
+            with httpx.Client(timeout=httpx.Timeout(self.timeout, connect=15.0)) as c:
                 with c.stream("POST", url, headers=self._headers(),
                               json=self._payload(messages, cfg, True)) as r:
                     if r.status_code >= 400:
@@ -97,13 +114,20 @@ class OpenAICompatProvider(Provider):
                 r = c.get(f"{self.base_url}/models", headers=self._headers())
                 if r.status_code < 400:
                     ids = [m.get("id") for m in (r.json().get("data") or [])]
+                    self.info.available = True
                     return True, f"reachable; advertised models: {ids[:6]}"
                 # some servers don't implement /models; probe with 1-token completion
         except httpx.HTTPError:
+            self.info.available = False
             return False, "endpoint unreachable"
         try:
             self.complete([{"role": "user", "content": "ping"}],
                           GenerationConfig(max_tokens=1, temperature=0.0))
+            self.info.available = True
             return True, "reachable (no /models route)"
         except ProviderError as e:
+            self.info.available = False
             return False, str(e)[:200]
+
+    def count_tokens(self, text: str) -> int:
+        return max(1, len(text) // 4)

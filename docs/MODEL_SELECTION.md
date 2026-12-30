@@ -52,7 +52,7 @@ re-verify against the model card before deployment.
 | Model | Params | Q4_K_M file | Licence | Context | Tool calling | Verdict for 3.8 GiB / 2 vCPU |
 |---|---|---|---|---|---|---|
 | **Qwen3.5-0.8B** | 0.9 B | ~0.58 GB | Apache-2.0 | 262K | yes | ✅ safest floor, highest tok/s |
-| **Qwen3.5-2B** | 2.3 B | ~1.40 GB | Apache-2.0 | 262K | yes | ✅ **best fit** — third-party test: ~2.1 GB RSS, 17 tok/s on a desktop i7 |
+| **Qwen3.5-2B** | 2.27 B | 1.23–1.40 GB | Apache-2.0 | 262K | yes (BFCL v4 43.6) | ⚠️ IFEval 78.6, but **plan for ~3.5 GB resident** (Unsloth) — does not fit beside KAIRO here |
 | Qwen3-1.7B | 1.7 B | ~1.4 GB | Apache-2.0 | 32K | yes | ✅ same footprint, older generation |
 | Qwen3-0.6B | 0.6 B | ~0.46 GB | Apache-2.0 | 32K | yes | ✅ ultra-light fallback |
 | SmolLM3-3B | 3.1 B | ~1.92 GB | Apache-2.0 | 64K | yes (hermes) | ⚠️ RSS ≈ 3.6 GB — does not fit beside KAIRO |
@@ -165,7 +165,13 @@ A benchmark row is the *only* thing that justifies changing the "capable" label.
 * KAIRO never claims to have pretrained weights it did not train. `ModelInfo.origin`
   distinguishes "trained in-repo" from "locally supplied GGUF" in the API and the UI.
 
-## 9. Decision
+## 9. Decision (superseded — see §10)
+
+> The 2B figure below assumed ~2.1 GB resident. Unsloth's published planning figure is
+> **3.5 GB** for the 2B, and 2.3 GB-class servers land at 3.6–3.8 GB in independent
+> tests. On a 3.9 GiB host that leaves nothing for KAIRO, previews or the OS, so the
+> 2B is a host-machine option, not an in-sandbox one. §10 records the current decision.
+
 
 1. **Ship** the in-repo Nano model as the default, labelled demo tier, so KAIRO is
    functional and honest with zero external dependencies.
@@ -176,3 +182,32 @@ A benchmark row is the *only* thing that justifies changing the "capable" label.
    **Qwen3-1.7B** as the conservative alternative. Upgrade to a 7–8B model (or a
    self-hosted 32B endpoint) as soon as a GPU host with ≥16 GB VRAM exists.
 4. **Re-measure** before advertising. The tier badge in the UI is data, not marketing.
+
+---
+
+## 10. Revised decision — 2026-12-30 (current)
+
+Owner directive: **balanced** — maximise usefulness per megabyte, not headline quality,
+on a host with 3.9 GiB RAM and 2 vCPU.
+
+**Primary target: Qwen3-1.7B-Instruct (Q4_K_M, ~1.0–1.4 GB, Apache-2.0).**
+Published instruction-following: IFEval ≈ 72.5–74.2, with real tool-calling support and a
+32 K window. It is the largest model whose planning figure (≈1.4–1.8 GB by KAIRO's own
+estimate: `weights × 1.05 + KV + 300 MiB`) leaves usable headroom beside the runtime and
+preview servers.
+
+**Safe fallback: Qwen3.5-0.8B-Instruct Q4_K_M (~0.5 GB, IFEval 44–52).** Fits with room
+to spare; weaker on arithmetic and strict formatting, which the probe battery measures
+rather than assumes.
+
+**Rejected for this host:** Qwen3.5-2B (3.5 GB planned), SmolLM3-3B (≈3.7 GB),
+Qwen3.5-4B and above. Not because they are worse models — they are better — but because
+they cannot be resident next to KAIRO without swapping, and this host has no swap.
+
+**Throughput expectation, stated before measuring:** a 1–2 B Q4 model on 2 vCPU decodes
+at roughly 4–7 tok/s (memory-bandwidth bound). That is usable for chat turns and unusable
+for bulk generation; the number will be published from the verification run, not guessed.
+
+**Enforcement in code:** `kairo/core/gguf.py::admission()` refuses any file whose estimate
+exceeds 85 % of `MemAvailable`, printing the arithmetic instead of being OOM-killed, and
+the tier stays `unverified` until `kairo/lab/verify.py` records a passing verdict.

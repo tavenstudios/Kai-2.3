@@ -1,26 +1,31 @@
 """Model registry, selection policy and health reporting.
 
 Selection policy (measured, not assumed — see docs/MODEL_SELECTION.md):
-  1. An explicitly configured hosted/self-hosted OpenAI-compatible endpoint wins,
-     because it is the only path to verified instruction-following on this budget.
-  2. A GGUF present in models/ is next (in-process, offline-capable).
+  1. An attached hosted/self-hosted OpenAI-compatible endpoint wins when it has
+     passed the capability battery.
+  2. A GGUF in models/ is next (in-process, offline-capable).
   3. KAIRO's own nano checkpoint last (demo tier, pipeline verification).
-KAIRO never silently upgrades a tier: the active model's tier gates the
-orchestrator's behaviour and is displayed in the UI.
+
+Tier policy: third-party models start as `unverified`. The tier becomes `capable`
+only when `lab/verify.py` has produced a passing verdict that is stored against the
+model's fingerprint, and any change to that fingerprint invalidates it. KAIRO never
+silently upgrades a tier, and the orchestrator gates on it.
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
 from typing import Iterator, Sequence
 
 from .base import (GenerationConfig, Message, ModelInfo, Provider, ProviderError,
-                   TIER_CAPABLE, TIER_DEMO)
+                   TIER_CAPABLE, TIER_DEMO, TIER_UNVERIFIED)
 from .nano_provider import NanoProvider
 from .openai_compat import OpenAICompatProvider
 from .gguf import GGUFProvider, discover_gguf_models
 from ..config import settings
-from ..util import get_logger
+from ..memory.store import store
+from ..util import get_logger, short_hash
 
 log = get_logger("kairo.core.registry")
 
@@ -46,7 +51,7 @@ class Registry:
             except Exception as e:
                 log.error("nano provider init failed: %s", e)
 
-            # 2) local GGUF weights
+            # 2) local GGUF weights (metadata read from each file; lazy load)
             for path, info in discover_gguf_models():
                 try:
                     prov = GGUFProvider(path, info)
@@ -54,26 +59,112 @@ class Registry:
                 except Exception as e:
                     log.error("gguf provider init failed for %s: %s", path, e)
 
-            # 3) hosted / self-hosted OpenAI-compatible endpoint
+            # 3) hosted endpoints: environment-configured and runtime-attached
+            hosted: list[dict] = []
             if settings.openai_compat_endpoint:
-                mid = settings.openai_compat_model or "attached-model"
+                hosted.append({
+                    "id": settings.openai_compat_model or "attached-model",
+                    "base_url": settings.openai_compat_endpoint,
+                    "model_name": settings.openai_compat_model or "attached-model",
+                    "api_key": settings.openai_compat_key,
+                    "label": "Endpoint (environment)",
+                    "context": 32768,
+                })
+            for row in store.list_attached_models(include_secret=True):
+                hosted.append({
+                    "id": row["id"], "base_url": row["base_url"],
+                    "model_name": row["model_name"], "api_key": row.get("api_key", ""),
+                    "label": row.get("label") or row["model_name"],
+                    "context": int(row.get("context") or 32768),
+                })
+            for h in hosted:
                 info = ModelInfo(
-                    id=mid, label=f"Attached endpoint · {mid}", provider="openai-compatible",
-                    params="declared by operator (unverified)", context=32768,
-                    tier=TIER_CAPABLE,
+                    id=h["id"], label=f"{h['label']} · {h['model_name']}",
+                    provider="openai-compatible",
+                    params="declared by endpoint (unverified)",
+                    context=h["context"], tier=TIER_UNVERIFIED,
                     license="governed by the serving deployment — KAIRO ships no weights",
-                    origin=f"self-hosted / operator-configured endpoint at {settings.openai_compat_endpoint}",
-                    available=True, supports_tools=True,
-                    notes="Capabilities must be confirmed with the KAIRO benchmark suite before "
-                          "they are advertised anywhere in the product.")
-                self._providers[mid] = OpenAICompatProvider(
-                    info, settings.openai_compat_endpoint,
-                    settings.openai_compat_key, mid)
+                    origin=f"OpenAI-compatible endpoint at {h['base_url']}",
+                    available=False, supports_tools=False,
+                    notes="Capability is unverified until the probe battery is run.")
+                self._providers[h["id"]] = OpenAICompatProvider(
+                    info, h["base_url"], h["api_key"], h["model_name"])
+
+            # Apply stored verification verdicts, and invalidate them when the model
+            # they describe has changed (fingerprint mismatch).
+            for mid, prov in self._providers.items():
+                self._apply_verification(prov)
 
             if self._active_id not in self._providers:
                 self._active_id = self._pick_default()
             if not self._providers:
                 raise ProviderError("no model providers could be constructed")
+
+    # ------------------------------------------------------- verification state
+    def _apply_verification(self, provider: Provider) -> None:
+        if provider.info.tier == TIER_DEMO:
+            return
+        record = store.latest_verification(provider.info.id)
+        if not record:
+            provider.info.tier = TIER_UNVERIFIED
+            return
+        current = short_hash(json.dumps(provider.info.public(), sort_keys=True), 12)
+        if record["fingerprint"] != current:
+            provider.info.tier = TIER_UNVERIFIED
+            provider.info.notes = ("verification was for a different build of this model; "
+                                   "re-run the probe battery")
+            provider.info.verified_at = ""
+            return
+        provider.info.tier = record["verdict"]
+        provider.info.verified_at = record["created_at"]
+        provider.info.verify_score = record["score"]
+
+    def verify(self, model_id: str | None = None) -> dict:
+        """Run the capability battery, store the verdict, apply it."""
+        from ..lab.verify import verify_provider
+        provider = self.get(model_id)
+        report = verify_provider(provider)
+        store.add_verification(
+            model_id=provider.info.id, fingerprint=report["fingerprint"],
+            verdict=report["verdict"], score=report["score"],
+            passed=report["verdict"] == TIER_CAPABLE, detail=report)
+        with self._lock:
+            provider.info.tier = report["verdict"]
+            provider.info.verified_at = report["checked_at"]
+            provider.info.verify_score = report["score"]
+            self._health.pop(provider.info.id, None)
+        return report
+
+    # --------------------------------------------------------- runtime attach
+    def attach_hosted(self, base_url: str, model_name: str, api_key: str = "",
+                      label: str = "", context: int = 32768,
+                      created_by: str | None = None) -> dict:
+        if not base_url.startswith(("http://", "https://")):
+            raise ProviderError("base_url must start with http:// or https://")
+        row = store.add_attached_model(base_url, model_name, api_key, label,
+                                       context, created_by)
+        self.rebuild()
+        return {"attached": row, "models": self.list(), "active": self.active_id}
+
+    def forget(self, model_id: str) -> dict:
+        if model_id.startswith("kairo-") or model_id == settings.default_model:
+            raise ProviderError("the in-repo checkpoint cannot be removed")
+        removed = store.delete_attached_model(model_id)
+        self.rebuild()
+        if not removed and model_id not in self._providers:
+            raise ProviderError(f"unknown model {model_id!r}")
+        return {"removed": removed or True, "active": self.active_id}
+
+    def rescan(self) -> dict:
+        self.rebuild()
+        return {"models": self.list(), "active": self.active_id}
+
+    def details(self) -> dict:
+        """Everything the model panel needs, including runtime capability."""
+        from .gguf import runtime_report
+        return {"models": self.list(), "active": self.active_id,
+                "runtime": runtime_report(),
+                "verifications": store.list_verifications(10)}
 
     def _pick_default(self) -> str:
         ids = list(self._providers)

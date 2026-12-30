@@ -133,11 +133,14 @@ function renderModelChip() {
   $('#model-name').textContent = m.label || m.id || 'no model';
   $('#model-dot').className = 'dot' + (m.available ? '' : ' off');
   const b = $('#tier-badge');
-  b.textContent = m.tier || 'demo';
-  b.className = 'badge ' + (m.tier === 'capable' ? 'capable' : 'demo');
-  b.title = m.tier === 'demo'
-    ? 'Demo-tier model: verifies the pipeline, is not instruction-capable.'
-    : 'Capable tier: instruction-following model attached.';
+  const tier = m.tier || 'demo';
+  b.textContent = tier;
+  b.className = 'badge ' + tier;
+  b.title = ({
+    demo: 'Demo-tier checkpoint: verifies the pipeline, is not instruction-capable.',
+    unverified: 'Real model present, but it has not passed the capability battery yet.',
+    capable: 'Passed the capability battery: instruction-following and tool selection measured.',
+  })[tier] || tier;
 }
 $('#model-chip').addEventListener('click', () => switchView('system'));
 
@@ -746,8 +749,142 @@ $('#run-eval').addEventListener('click', async () => {
   btn.disabled = false; btn.textContent = 'Run evaluation';
 });
 
+/* ------------------------------------------------------------------- models */
+function tierBadge(tier) {
+  return `<span class="badge ${esc(tier)}">${esc(tier)}</span>`;
+}
+
+function renderModels(data) {
+  const rt = data.runtime || {};
+  $('#runtime-report').innerHTML = `
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+      <span class="chip">inference runtime: <b>${rt.llama_cpp ? 'llama.cpp ready' : 'not installed'}</b></span>
+      <span class="chip">GGUF files: <b>${rt.gguf_files_found ?? 0}</b></span>
+      <span class="chip">free RAM: <b>${rt.free_ram_mb ?? '?'} MiB</b></span>
+      <span class="chip">threads: <b>${rt.threads ?? '?'}</b></span>
+    </div>
+    ${rt.llama_cpp ? '' : `<p class="muted small">${esc(rt.llama_cpp_detail || '')} — GGUF loading is
+      unavailable until the runtime is installed. Hosted endpoints work regardless.</p>`}`;
+
+  const list = $('#model-list');
+  list.innerHTML = '';
+  (data.models || []).forEach(m => {
+    const meta = [m.params, m.quant, m.context ? `ctx ${m.context}` : '',
+                  m.architecture, m.license].filter(Boolean).join(' · ');
+    const el = document.createElement('div');
+    el.className = 'item';
+    el.innerHTML = `
+      <div class="body">
+        <div class="tag">${esc(m.provider)} · ${esc(m.id)} ${m.id === data.active ? '· <b>active</b>' : ''}</div>
+        <div class="txt"><b>${esc(m.label)}</b> ${tierBadge(m.tier)}
+          <span class="muted small">${m.available ? 'available' : 'not loaded'}</span></div>
+        <div class="muted small">${esc(meta || 'no metadata')}</div>
+        <div class="muted small" id="notes-${esc(m.id)}">${esc(m.notes || '')}</div>
+        <div class="row" style="gap:8px;margin-top:6px">
+          <button class="ghost small" data-use="${esc(m.id)}">Use</button>
+          <button class="ghost small" data-verify="${esc(m.id)}">Verify capability</button>
+          <button class="ghost small" data-health="${esc(m.id)}">Health</button>
+          ${m.id.startsWith('kairo-') ? '' : `<button class="ghost small danger" data-forget="${esc(m.id)}">Remove</button>`}
+        </div>
+      </div>`;
+    list.appendChild(el);
+  });
+
+  list.querySelectorAll('[data-use]').forEach(b => b.addEventListener('click', async () => {
+    try {
+      await api(`/api/models/active?model_id=${encodeURIComponent(b.dataset.use)}`, { method: 'POST' });
+      toast(`active model: ${b.dataset.use}`);
+      loadModels(); loadSessionModels();
+    } catch (e) { toast(e.message); }
+  }));
+  list.querySelectorAll('[data-health]').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true; const label = b.textContent; b.textContent = 'checking…';
+    try {
+      const h = await api(`/api/models/health?model_id=${encodeURIComponent(b.dataset.health)}&force=true`);
+      toast(h.ok ? `healthy: ${h.detail}` : `unhealthy: ${h.detail}`);
+      const note = document.getElementById(`notes-${b.dataset.health}`);
+      if (note) note.textContent = h.detail;
+    } catch (e) { toast(e.message); }
+    b.disabled = false; b.textContent = label;
+  }));
+  list.querySelectorAll('[data-verify]').forEach(b => b.addEventListener('click', () => verifyModel(b.dataset.verify, b)));
+  list.querySelectorAll('[data-forget]').forEach(b => b.addEventListener('click', async () => {
+    try { await api(`/api/models/${encodeURIComponent(b.dataset.forget)}`, { method: 'DELETE' });
+      toast('model removed'); loadModels(); } catch (e) { toast(e.message); }
+  }));
+}
+
+function renderVerifyReport(r) {
+  const box = $('#verify-report');
+  box.classList.remove('hidden');
+  const rows = (r.probes || []).map(p => `
+    <div class="item"><div class="body">
+      <div class="tag">${p.passed ? 'pass' : 'FAIL'}${p.critical ? ' · critical' : ''} · ${esc(p.id)} · ${p.seconds}s</div>
+      <div class="txt">${esc(p.output || p.error || '(no output)')}</div>
+      <div class="muted small">${esc(p.why || '')}</div>
+    </div></div>`).join('');
+  box.innerHTML = `
+    <h3 style="margin:16px 0 6px">Verification — ${tierBadge(r.verdict)} ${r.score}% (${r.passed}/${r.total})</h3>
+    <div class="muted small">${esc(r.reason)} · ${r.throughput_tokens_per_second} tok/s ·
+      fingerprint ${esc(r.fingerprint)} · ${esc(r.checked_at)}</div>
+    <div class="list">${rows}</div>`;
+}
+
+async function verifyModel(modelId, btn) {
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'measuring…'; }
+  try {
+    const r = await api(`/api/models/${encodeURIComponent(modelId)}/verify`, { method: 'POST' });
+    renderVerifyReport(r);
+    toast(`verdict: ${r.verdict} (${r.passed}/${r.total} probes, ${r.throughput_tokens_per_second} tok/s)`);
+    loadModels(); loadSessionModels();
+  } catch (e) { toast(e.message); }
+  if (btn) { btn.disabled = false; btn.textContent = label; }
+}
+
+async function loadModels() {
+  try { renderModels(await api('/api/models')); } catch (e) { toast(e.message); }
+}
+
+async function loadSessionModels() {
+  try {
+    const s = await api('/api/session');
+    state.models = s.models;
+    state.activeModel = s.active_model;
+    renderModelChip();
+  } catch (_) {}
+}
+
+$('#model-rescan').addEventListener('click', async () => {
+  const b = $('#model-rescan'); b.disabled = true; b.textContent = 'Scanning…';
+  try {
+    const r = await api('/api/models/rescan', { method: 'POST' });
+    toast(`found ${r.models.length} model(s)`);
+    loadModels();
+  } catch (e) { toast(e.message); }
+  b.disabled = false; b.textContent = 'Rescan models/';
+});
+
+$('#attach-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = $('#attach-url').value.trim();
+  const name = $('#attach-model').value.trim();
+  if (!url || !name) return toast('endpoint URL and model name are required');
+  const btn = e.target.querySelector('button');
+  btn.disabled = true; btn.textContent = 'Attaching…';
+  try {
+    await api('/api/models/attach', { method: 'POST', body: JSON.stringify({
+      base_url: url, model_name: name, api_key: $('#attach-key').value.trim() }) });
+    toast('endpoint attached — run Verify capability to rank it');
+    $('#attach-key').value = '';
+    loadModels();
+  } catch (ex) { toast(ex.message); }
+  btn.disabled = false; btn.textContent = 'Attach endpoint';
+});
+
 /* ------------------------------------------------------------------- system */
 async function loadSystem() {
+  loadModels();
   try {
     const s = await api('/api/system');
     const h = s.host, r = s.runtime;

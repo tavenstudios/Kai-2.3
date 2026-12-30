@@ -63,6 +63,18 @@ CREATE TABLE IF NOT EXISTS benchmarks (
   id TEXT PRIMARY KEY, model_id TEXT NOT NULL, suite TEXT NOT NULL,
   score REAL NOT NULL, total REAL NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS attached_models (
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'hosted',
+  base_url TEXT NOT NULL, model_name TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '',
+  label TEXT NOT NULL DEFAULT '', context INTEGER NOT NULL DEFAULT 32768,
+  created_at TEXT NOT NULL, created_by TEXT
+);
+CREATE TABLE IF NOT EXISTS model_verifications (
+  id TEXT PRIMARY KEY, model_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  verdict TEXT NOT NULL, score REAL NOT NULL, passed INTEGER NOT NULL,
+  detail TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_verif_model ON model_verifications(model_id, created_at);
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY, user_id TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL,
   created_at TEXT NOT NULL
@@ -356,6 +368,75 @@ class MemoryStore:
                       " VALUES(?,?,?,?,?,?,?)",
                       (bid, model_id, suite, score, total, json.dumps(detail), now_iso()))
         return bid
+
+    # --------------------------------------------------------- attached models
+    def add_attached_model(self, base_url: str, model_name: str, api_key: str = "",
+                           label: str = "", context: int = 32768,
+                           created_by: str | None = None) -> dict:
+        mid = "attached-" + short_hash(base_url + model_name, 8)
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO attached_models"
+                      "(id,kind,base_url,model_name,api_key,label,context,created_at,created_by)"
+                      " VALUES(?,?,?,?,?,?,?,?,?)",
+                      (mid, "hosted", base_url, model_name, api_key, label, context,
+                       now_iso(), created_by))
+        return {"id": mid, "base_url": base_url, "model_name": model_name,
+                "label": label, "context": context}
+
+    def list_attached_models(self, include_secret: bool = False) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute("SELECT * FROM attached_models ORDER BY created_at").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            if not include_secret:
+                d.pop("api_key", None)
+            out.append(d)
+        return out
+
+    def delete_attached_model(self, model_id: str) -> bool:
+        with self.conn() as c:
+            cur = c.execute("DELETE FROM attached_models WHERE id=?", (model_id,))
+        return cur.rowcount > 0
+
+    # ----------------------------------------------------- model verification
+    def add_verification(self, model_id: str, fingerprint: str, verdict: str,
+                         score: float, passed: bool, detail: dict) -> str:
+        vid = new_id("ver_")
+        with self.conn() as c:
+            c.execute("INSERT INTO model_verifications"
+                      "(id,model_id,fingerprint,verdict,score,passed,detail,created_at)"
+                      " VALUES(?,?,?,?,?,?,?,?)",
+                      (vid, model_id, fingerprint, verdict, float(score),
+                       1 if passed else 0, json.dumps(detail), now_iso()))
+        return vid
+
+    def latest_verification(self, model_id: str) -> dict | None:
+        with self.conn() as c:
+            row = c.execute("SELECT * FROM model_verifications WHERE model_id=?"
+                            " ORDER BY created_at DESC LIMIT 1", (model_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            d["detail"] = json.loads(d["detail"])
+        except json.JSONDecodeError:
+            d["detail"] = {}
+        return d
+
+    def list_verifications(self, limit: int = 20) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute("SELECT * FROM model_verifications"
+                             " ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["detail"] = json.loads(d["detail"])
+            except json.JSONDecodeError:
+                d["detail"] = {}
+            out.append(d)
+        return out
 
     def list_benchmarks(self, limit: int = 40) -> list[dict]:
         with self.conn() as c:

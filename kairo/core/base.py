@@ -15,8 +15,9 @@ Message = dict  # {"role": "user"|"assistant"|"system"|"tool", "content": str}
 # Capability tiers gate what the orchestrator is allowed to claim.
 #   demo    — pipeline-verification model (small, trained in-sandbox). Cannot plan.
 #   capable — instruction-tuned model with verified tool-calling ability.
-TIER_DEMO = "demo"
-TIER_CAPABLE = "capable"
+TIER_DEMO = "demo"            # in-repo pipeline checkpoint; never a chat model
+TIER_UNVERIFIED = "unverified"  # real weights/endpoint, capability not yet measured
+TIER_CAPABLE = "capable"      # passed the probe battery; see lab/verify.py
 
 
 @dataclass
@@ -44,6 +45,11 @@ class ModelInfo:
     notes: str = ""
     supports_tools: bool = False
     weight_path: str = ""
+    architecture: str = ""
+    quant: str = ""
+    file_bytes: int = 0
+    verified_at: str = ""
+    verify_score: float = 0.0
     extra: dict = field(default_factory=dict)
 
     def public(self) -> dict:
@@ -53,6 +59,9 @@ class ModelInfo:
             "license": self.license, "origin": self.origin,
             "available": self.available, "notes": self.notes,
             "supports_tools": self.supports_tools, "weight_path": self.weight_path,
+            "architecture": self.architecture, "quant": self.quant,
+            "file_bytes": self.file_bytes, "verified_at": self.verified_at,
+            "verify_score": self.verify_score,
             **self.extra,
         }
 

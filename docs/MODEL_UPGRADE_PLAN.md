@@ -174,7 +174,38 @@ without the existing tests continuing to pass.
 - That KAIRO trained weights it did not train.
 - That CPU inference on 2 vCPU is fast — throughput will be measured and published.
 
+## 6.5 Implementation results (this session)
+
+| WP | State | Evidence |
+|---|---|---|
+| WP1 GGUF runtime | **built, waiting for weights** | `gguf_meta.py` parser verified against spec-shaped files (6 tests incl. corrupt/truncated/unknown-version rejection, parameter count computed from the tensor directory); `llama-cpp-python` compiled from source into `.venv`; `GGUFProvider` loads lazily, reads its own metadata, streams |
+| WP2 hosted adapter | **done, verified against a live socket** | retries on 5xx with backoff, fast-fail on 4xx, `/models` + generation health probe, honest `available`; tested against a real local HTTP server incl. 500, malformed and unreachable cases |
+| WP3 runtime attach | **done** | `POST /api/models/attach`, `/rescan`, `DELETE /api/models/{id}`; attached rows persist in SQLite and rebuild the registry in place — proven by attaching over HTTP with no restart |
+| WP4 verification | **done** | 6 probes, critical-probe rule, per-probe raw output, fingerprint, measured tok/s; a chatty model is graded `unverified`, a compliant one `capable`, and the nano checkpoint is pinned to `demo` regardless of score |
+| WP5 health + admission | **done** | health = loaded **and** generated tokens; `admission()` refuses files whose estimate exceeds 85 % of MemAvailable, printing `weights × 1.05 + KV + 300 MiB` |
+| WP6 UI | **done** | model panel: runtime status, per-model tier badge, metadata, Use / Verify / Health / Remove, attach form, rescan; verification report rendered per probe |
+| WP7 tests + docs | **done** | `tests/test_gguf_and_models.py` (6), `tests/test_model_upgrade.py` (13); suite 118 green |
+
+Live end-to-end through the product API (mock serving stack, detached afterwards):
+
+```
+attach   -> attached-395ec576   tier=unverified
+health   -> ok: reachable; advertised models: ['mock-instruct-1.7b']
+verify   -> verdict=capable 6/6 · 47.1 tok/s · fingerprint c2b349eb86c5
+tiers    -> kairo-nano-1 demo | attached-395ec576 capable
+```
+
+The mock was removed once measured, so nothing untrue is left attached. The verification
+row remains in the audit history, keyed to the model id it graded.
+
+**Still unproven, and labelled as such in the product:** inference from real weights. No
+GGUF file exists in this sandbox and no weight host is reachable. The first file placed in
+`models/` will be loaded, measured and tiered by exactly the code exercised above.
+
 ## 7. Decision needed
+
+**Resolved:** the owner will place a GGUF in the workspace, optimised for *balanced*
+quality (Qwen3-1.7B-Instruct class). Decision recorded in `MODEL_SELECTION.md` §10.
 
 The one input I cannot produce myself is weights. Everything in WP1–WP7 is
 weight-independent, but the final proof (a real model answering a real question in the
