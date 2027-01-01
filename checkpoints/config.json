@@ -1,0 +1,13 @@
+{
+  "vocab_size": 68,
+  "block_size": 128,
+  "n_layer": 5,
+  "n_head": 4,
+  "n_embd": 96,
+  "val_loss": 0.2756,
+  "val_loss_random": 0.3344,
+  "steps": 2200,
+  "stage": 2,
+  "params": 578208,
+  "peak_rss_mb": 384.2
+}
