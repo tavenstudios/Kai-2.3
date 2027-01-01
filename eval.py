@@ -10,7 +10,7 @@ import numpy as np
 
 from model import GPT, GPTConfig
 from tokenizer import CharTokenizer
-from train import load_corpus, eval_loss
+from train import load_corpus, eval_loss, eval_loss_aligned
 from app import sanitize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +31,7 @@ def load_model(ckpt=CKPT):
     return model, tok, meta
 
 
-def reply(model, tok, message, history=None, temperature=0.0, top_k=0, max_new=60,
+def reply(model, tok, message, history=None, temperature=0.0, top_k=0, max_new=90,
           repetition_penalty=1.12):
     """Same prompt policy the web app uses: recent history + 'User: msg\\nMomo:'."""
     block = model.config.block_size
@@ -67,14 +67,17 @@ def main():
 
     model, tok, meta = load_model()
     if not args.chat:
-        _, _, val_ids, _ = load_corpus()
+        _, _, val_ids, _, val_text = load_corpus()
         t0 = time.time()
         v = eval_loss(model, val_ids, model.config.block_size, batch=6)
+        va = eval_loss_aligned(model, tok, val_text, model.config.block_size, batch=6)
         print(f"checkpoint : {CKPT}/model.npz  ({model.count_params():,} params)")
         print(f"config     : {model.config.to_dict()}")
-        print(f"val loss   : {v:.4f}")
-        print(f"perplexity : {np.exp(v):.2f}")
-        print(f"bits/char  : {v/np.log(2):.3f}")
+        print(f"val loss   : {v:.4f}   (random windows over held-out exchanges)")
+        print(f"val align  : {va:.4f}   (windows starting at a 'User:' boundary - how the "
+              f"model is actually prompted)")
+        print(f"perplexity : {np.exp(va):.2f}   (from val align)")
+        print(f"bits/char  : {va/np.log(2):.3f}")
         print(f"eval time  : {time.time()-t0:.1f}s over 20 windows of "
               f"{model.config.block_size} tokens")
         print()
@@ -86,10 +89,12 @@ def main():
         if args.update_config:
             cfg_path = os.path.join(CKPT, "config.json")
             data = json.load(open(cfg_path))
-            data["val_loss"] = round(float(v), 4)
+            data["val_loss"] = round(float(va), 4)
+            data["val_loss_random"] = round(float(v), 4)
             data["steps"] = meta.get("steps", data.get("steps"))
             json.dump(data, open(cfg_path, "w"), indent=2)
-            print(f"\nupdated {cfg_path}: val_loss={data['val_loss']} steps={data['steps']}")
+            print(f"\nupdated {cfg_path}: val_loss={data['val_loss']} "
+                  f"(random-window {data['val_loss_random']}) steps={data['steps']}")
     if args.check:
         print("\n" + "=" * 60)
         print("greedy acceptance transcript (temperature 0, top_k 0)")

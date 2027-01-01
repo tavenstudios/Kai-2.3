@@ -7,7 +7,7 @@ Stage 1 (pretrain) samples random windows from the corpus.  Stage 2 (--align)
 only samples windows that begin exactly at a "User:" boundary, which teaches the
 model to answer the *last* user line instead of echoing the previous sentence.
 """
-import argparse, gc, json, os, resource, sys, time
+import argparse, gc, json, os, random, resource, sys, time
 import numpy as np
 
 from model import GPT, GPTConfig
@@ -30,18 +30,33 @@ def peak_rss_mb():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
-def load_corpus(val_frac=0.04):
+def split_corpus(text, val_frac=0.04, seed=99):
+    """Split by exchange: hold out ~val_frac of the "User:/Momo:" blocks at random.
+
+    A contiguous tail split is wrong here - the corpus is generated intent by intent,
+    so the tail is a different distribution from the head.  A seeded random holdout
+    keeps train and val distribution-matched.
+    """
+    blocks = [b for b in text.split("\n\n") if b.strip()]
+    rng = random.Random(seed)
+    idx = list(range(len(blocks)))
+    rng.shuffle(idx)
+    n_val = max(20, int(len(blocks) * val_frac))
+    val_idx = set(idx[:n_val])
+    train_blocks = [b for i, b in enumerate(blocks) if i not in val_idx]
+    val_blocks = [b for i, b in enumerate(blocks) if i in val_idx]
+    train_text = "\n\n".join(train_blocks) + "\n\n"
+    val_text = "\n\n".join(val_blocks) + "\n\n"
+    return train_text, val_text
+
+
+def load_corpus(val_frac=0.04, seed=99):
     text = open(CORPUS, encoding="utf-8").read()
+    train_text, val_text = split_corpus(text, val_frac, seed)
     tok = CharTokenizer.from_text(text)
-    ids = np.array(tok.encode(text), dtype=np.int64)
-    # split on exchange boundaries so validation never starts mid-exchange
-    starts = [i for i in range(len(text)) if text.startswith("User:", i)]
-    cut = starts[int(len(starts) * (1 - val_frac))]
-    cut_id = len(tok.encode(text[:cut]))
-    train = ids[:cut_id]
-    val = ids[max(0, cut_id - 130):]  # keep a little context before the split
-    val_offset = cut_id - max(0, cut_id - 130)
-    return tok, train, val, val_offset
+    train_ids = np.array(tok.encode(train_text), dtype=np.int64)
+    val_ids = np.array(tok.encode(val_text), dtype=np.int64)
+    return tok, train_ids, val_ids, train_text, val_text
 
 
 class WindowSampler:
@@ -83,6 +98,39 @@ def eval_loss(model, val_ids, block, iters=20, batch=6, seed=123):
             start = int(rng.integers(0, max(1, n - block - 1)))
             x[i] = val_ids[start:start + block]
             y[i] = val_ids[start + 1:start + block + 1]
+        loss = model.loss(x, y)
+        tot += float(loss.data)
+        del loss
+    return tot / iters
+
+
+def aligned_starts_for(text, tok, block):
+    """Character positions in `text` where a window may start ('User:' boundaries)."""
+    ids_len = len(tok.encode(text))
+    return [len(tok.encode(text[:i])) for i in range(len(text))
+            if text.startswith("User:", i) and 0 < len(tok.encode(text[:i])) < ids_len - block - 1]
+
+
+def eval_loss_aligned(model, tok, val_text, block, iters=20, batch=6, seed=321):
+    """Validation loss on windows that begin at a 'User:' boundary.
+
+    Stage 2 is trained only on aligned windows, so this is the metric that matches how
+    the model is actually prompted at chat time.  Reported next to the plain random-window
+    val loss so neither number is hidden.
+    """
+    ids = np.array(tok.encode(val_text), dtype=np.int64)
+    starts = aligned_starts_for(val_text, tok, block)
+    if not starts:
+        return float("nan")
+    rng = np.random.default_rng(seed)
+    tot = 0.0
+    for _ in range(iters):
+        x = np.zeros((batch, block), dtype=np.int64)
+        y = np.zeros((batch, block), dtype=np.int64)
+        for i in range(batch):
+            st = int(starts[rng.integers(0, len(starts))])
+            x[i] = ids[st:st + block]
+            y[i] = ids[st + 1:st + block + 1]
         loss = model.loss(x, y)
         tot += float(loss.data)
         del loss
@@ -139,7 +187,7 @@ def main():
         log_f.write(msg + "\n")
         log_f.flush()
 
-    tok, train_ids, val_ids, _ = load_corpus()
+    tok, train_ids, val_ids, train_text, val_text = load_corpus()
     model_path = os.path.join(CKPT, "model.npz")
     cfg_path = os.path.join(CKPT, "config.json")
 
@@ -158,9 +206,10 @@ def main():
 
     aligned = None
     if args.align:
-        text = open(CORPUS, encoding="utf-8").read()
+        # every window must begin exactly at a prompt boundary inside the train split
+        text = train_text
         starts = [len(tok.encode(text[:i])) for i in range(len(text)) if text.startswith("User:", i)]
-        aligned = [s for s in starts if s < len(train_ids) - cfg.block_size - 1]
+        aligned = [s for s in starts if 0 < s < len(train_ids) - cfg.block_size - 1]
     sampler = WindowSampler(train_ids, args.block, args.batch, aligned,
                             np.random.default_rng(args.seed + stage))
 
@@ -198,17 +247,19 @@ def main():
             gc.collect()
         if step > 0 and (step % args.eval_every == 0 or step == args.steps - 1):
             v = eval_loss(model, val_ids, args.block, batch=args.batch)
-            log(f"  eval @ {step}: val_loss {v:.4f} | ppl {np.exp(v):.2f} | "
-                f"bits/char {v/0.6931:.3f}")
+            va = eval_loss_aligned(model, tok, val_text, args.block, batch=args.batch)
+            log(f"  eval @ {step}: val_loss {v:.4f} | val_align {va:.4f} | ppl {np.exp(v):.2f} | "
+                f"bits/char {v/np.log(2):.3f}")
             for p, r in sample_replies(model, tok,
                                        ["hello", "tell me a joke", "i am sad"],
                                        temperature=0.0):
                 log(f"    sample  User: {p}\n            Momo: {r}")
             if v < best_val:
                 best_val = v
+                model.save(model_path + ".best.npz")
             model.save(model_path)
-            model.save_config(cfg_path, {"val_loss": round(v, 4), "steps": step + 1,
-                                         "stage": stage, "params": nparam,
+            model.save_config(cfg_path, {"val_loss": round(va, 4), "val_loss_random": round(v, 4),
+                                         "steps": step + 1, "stage": stage, "params": nparam,
                                          "train_tokens": int(len(train_ids)),
                                          "peak_rss_mb": round(peak_rss_mb(), 1)})
             log(f"  saved checkpoint ({os.path.getsize(model_path)/1e6:.2f} MB)")
@@ -217,15 +268,16 @@ def main():
 
     # final save + config
     v = eval_loss(model, val_ids, args.block, batch=args.batch)
+    va = eval_loss_aligned(model, tok, val_text, args.block, batch=args.batch)
     model.save(model_path)
     tok.save(os.path.join(CKPT, "tokenizer.json"))
-    model.save_config(cfg_path, {"val_loss": round(v, 4), "steps": args.steps,
-                                 "stage": stage, "params": nparam,
+    model.save_config(cfg_path, {"val_loss": round(va, 4), "val_loss_random": round(v, 4),
+                                 "steps": args.steps, "stage": stage, "params": nparam,
                                  "peak_rss_mb": round(peak_rss_mb(), 1)})
     total = time.time() - t_start
     log("-" * 74)
-    log(f"done: {args.steps} steps in {total/60:.1f} min | final val_loss {v:.4f} | "
-        f"ppl {np.exp(v):.2f} | peak RSS {peak_rss_mb():.0f} MB")
+    log(f"done: {args.steps} steps in {total/60:.1f} min | final val_loss {va:.4f} (aligned) / "
+        f"{v:.4f} (random windows) | ppl {np.exp(va):.2f} | peak RSS {peak_rss_mb():.0f} MB")
     log("-" * 74)
     log_f.close()
 

@@ -22,7 +22,7 @@ WEB = os.path.join(HERE, "web")
 
 DEFAULT_TEMPERATURE = 0.45
 DEFAULT_TOP_K = 8
-DEFAULT_MAX_TOKENS = 60
+DEFAULT_MAX_TOKENS = 76
 
 
 def sanitize(text: str, stop_strings=("User:", "Momo:")) -> str:

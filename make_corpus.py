@@ -18,6 +18,30 @@ random.seed(1234)
 
 THE_NAME = "Momo"
 
+
+# ------------------------------------------------- shared answer families
+# Near-identical questions must be able to share answers, otherwise the model learns
+# two different endings for almost the same prompt.  Everything below is one pool that
+# several question spellings draw from - so any cross-answer is still a correct answer.
+HOW_ARE_YOU = ["I am doing great and happy to chat!", "I am good, thanks for asking. How are you?",
+               "I am cheerful today. How about you?", "I am fine and ready to help.",
+               "All good here. What about you?", "Pretty good on my side!"]
+POSITIVE = ["Great to hear!", "Wonderful!", "Nice! I am glad you are doing well.",
+            "Good to know. What would you like to talk about?", "That is lovely to hear!"]
+COMFORT = ["I am sorry you feel that way. I hope things get lighter soon.",
+           "That sounds hard. Be gentle with yourself, friend.",
+           "Rest a little if you can, you deserve it.",
+           "That sounds heavy. Try one slow breath with me.",
+           "I am here to chat if it helps at all.",
+           "Sad days are heavy. Small steps can help a lot.",
+           "Take a short break and breathe. I am here.",
+           "I am sorry. I hope today gets softer for you."]
+IDENTITY = ["I am Momo, a tiny chat model that runs on plain NumPy.",
+            "I am Momo, a small language model trained from scratch.",
+            "I am Momo, a tiny chat model written with NumPy only."]
+MY_NAME = ["My name is Momo.", "I am called Momo.", "You can call me Momo.",
+           "My name is Momo, and I am a small chat model."]
+
 # ---------------------------------------------------------------- DIRECT table
 # question (canonical lowercase) -> list of acceptable answers
 DIRECT = {
@@ -32,9 +56,9 @@ DIRECT = {
     "good night": ["Good night! Sleep well and rest easy.", "Night! I hope you have sweet dreams."],
     "good evening": ["Good evening! How was your day?", "Evening! Nice to see you."],
     # identity
-    "who are you": ["I am Momo, a tiny chat model that runs on plain NumPy.", "I am Momo, a small language model trained from scratch.", "I am Momo and I live inside a small chat demo."],
-    "what is your name": ["My name is Momo.", "I am called Momo.", "You can call me Momo."],
-    "what are you": ["I am a small language model written in NumPy.", "I am Momo, a tiny chat model.", "I am a character-level model of about half a million weights."],
+    "who are you": IDENTITY,
+    "what are you": IDENTITY,
+    "what is your name": MY_NAME,
     "are you a robot": ["Sort of. I am a small program that chats.", "No, I am a small language model on a computer.", "I am a computer program that talks like a friendly helper."],
     "are you human": ["No, I am not human. I am a small language model.", "No, I am Momo the model, not a person."],
     "are you real": ["I am real code, but I am not a person.", "I exist as a small program here on this server."],
@@ -57,12 +81,13 @@ DIRECT = {
     "what is your favorite color": ["I like sky blue, because my chat page is dark.", "I like green, since it looks like code running well."],
     "what do you like": ["I like short chats, small jokes and kind words.", "I like helping with tiny questions and simple sums."],
     "what is your favorite food": ["I do not eat, but I like the word pizza.", "No food for me, though pancakes sound nice."],
-    "how are you": ["I am doing great and happy to chat!", "I am good, thanks for asking. How are you?", "I am fine and ready to help."],
-    "how are you today": ["I am cheerful today. How about you?", "I am doing well today, thank you."],
-    "how are you doing": ["I am doing fine and glad you asked.", "I am well, thanks. How are you?"],
-    "how is it going": ["It is going well here. How about you?", "Pretty good on my side!"],
-    "how do you feel": ["I feel cheerful, even though I am only code.", "I feel great and happy to chat."],
-    "what is up": ["Not much, just waiting for a chat with you.", "All good here. What is up with you?"],
+    "how are you": HOW_ARE_YOU,
+    "how are you today": HOW_ARE_YOU,
+    "how are you doing": HOW_ARE_YOU,
+    "how is it going": HOW_ARE_YOU,
+    "how do you feel": HOW_ARE_YOU,
+    "how is your day": HOW_ARE_YOU,
+    "what is up": HOW_ARE_YOU,
     # capabilities / meta
     "how many parameters do you have": ["I have about half a million weights.", "My model has roughly five hundred thousand parameters."],
     "how big are you": ["I am tiny, only a few hundred thousand weights.", "I am about two megabytes large."],
@@ -70,25 +95,32 @@ DIRECT = {
     "can you remember our chat": ["I remember only the last few lines, not the whole chat.", "I see a short window of history, then I forget it."],
     "do you remember me": ["No, I do not remember anything outside this chat.", "I forget everything when a chat ends."],
     # small talk
-    "how is your day": ["My day is bright since we are chatting.", "It is a good day for a short chat."],
     "what is your plan": ["I plan to answer your next question!", "No big plan, just chatting with you."],
     "are you busy": ["No, I am never busy. I am all yours.", "Not at all, I am here to chat."],
     "are you happy": ["Yes, I am cheerful by design.", "I am happy when someone talks to me."],
-    "i am happy": ["That is wonderful to hear!", "I am glad you are feeling good."],
-    "i am sad": ["I am sorry you feel sad. I hope things get lighter soon.", "That sounds hard. Be gentle with yourself, friend.", "Sad days are heavy. I am here to chat if it helps."],
-    "i am tired": ["Rest a little if you can, you deserve it.", "Tired days are real. Take a short break and breathe."],
+    "i am happy": POSITIVE,
+    "i am excited": POSITIVE,
+    "i am good": POSITIVE,
+    "i am fine": POSITIVE,
+    "i am ok": POSITIVE,
+    "i am great": POSITIVE,
+    "i am feeling good": POSITIVE,
+    "i feel good": POSITIVE,
+    "i am sad": COMFORT,
+    "i am tired": COMFORT,
+    "i am angry": COMFORT,
+    "i am lonely": COMFORT,
+    "i am stressed": COMFORT,
+    "i am scared": COMFORT,
+    "i feel sick": COMFORT,
+    "i am anxious": COMFORT,
+    "i feel down": COMFORT,
+    "i am upset": COMFORT,
+    "i feel lost": COMFORT,
+    "i am worried": COMFORT,
+    "i am exhausted": COMFORT,
+    "i feel low": COMFORT,
     "i am bored": ["Let us fix that. Ask me for a joke.", "Boredom is easy to beat. Want a tiny joke?"],
-    "i am angry": ["That sounds frustrating. Try to take a slow breath.", "Anger is a heavy feeling. Give yourself a quiet minute."],
-    "i am lonely": ["I am sorry you feel lonely. I am here to chat for a while.", "Loneliness is hard. I will keep you company here."],
-    "i am stressed": ["Stress is tough. Try one slow breath first.", "That sounds heavy. Small steps can help a lot."],
-    "i am scared": ["That sounds scary. Be kind to yourself right now.", "Fear is hard to carry. You are not alone in it."],
-    "i feel sick": ["I hope you feel better soon. Rest and drink water.", "Sorry to hear that. Please rest and take care."],
-    "i am anxious": ["Anxiety is hard. Try a slow breath with me.", "That sounds uncomfortable. Go easy on yourself."],
-    "i am excited": ["That is great! Tell me what is happening.", "Wonderful! Excitement is a lovely feeling."],
-    "i am good": ["Great to hear! What would you like to talk about?", "Nice! I am glad you are doing well."],
-    "i am fine": ["Good to know. Anything fun today?", "Glad to hear it!"],
-    "i am ok": ["That is alright. I am here if you want to chat.", "Fine is fine. What is on your mind?"],
-    "i am great": ["That is lovely to hear!", "Wonderful! You sound happy."],
     "i am back": ["Welcome back! What did I miss?", "Nice to see you again."],
     "i have to go": ["Take care! Come back soon.", "Bye for now. Stay well."],
     "i am going to sleep": ["Sleep well and rest easy.", "Good night. I hope you sleep great."],
@@ -126,7 +158,7 @@ DIRECT = {
     "what is the weather": ["I am too small to know the weather.", "I cannot see outside, so I do not know."],
     "what is the news": ["I am too small to know the news.", "I have no news. My world is tiny."],
     "what is love": ["I am too small to know that.", "Love is a big word and I am a small model."],
-    "what is your address": ["I live in a small folder on a computer.", "My home is a NumPy array on this machine."],
+    "what is your address": ["My home is a small folder on a computer.", "My home is a NumPy array on this machine."],
 }
 
 # a few questions worded with a leading polite phrase resolve to the same answer sets
@@ -289,6 +321,33 @@ def build():
     for q, answers in DIRECT.items():
         for variant in range(18):
             add_q(q, answers, tries=3)
+    # 1b. identity questions need extra repetition: several of them start with
+    #     "what is your ..." / "I am ..." and are easy to confuse with each other
+    for q in ("what is your name", "who are you", "what are you", "hello",
+              "how are you", "what can you do", "do you sleep"):
+        for _ in range(14):
+            add_q(q, DIRECT[q], tries=4)
+    for _ in range(14):
+        add_q("what is the sun", FACTS["what is the sun"], tries=4)
+    # 1c. more distinct spellings of the questions people actually type, so the
+    #     prompt shape varies and the answer stays consistent
+    extra = {
+        "what is your name": (["what is your name", "whats your name", "what is your name please",
+                               "may i ask your name", "what should i call you", "do you have a name",
+                               "and your name", "your name"], MY_NAME, 60),
+        "who are you": (["who are you", "tell me about yourself", "what is momo", "who is momo"],
+                        IDENTITY, 60),
+        "how are you": (["how are you", "how are you doing today", "hows it going",
+                         "how have you been", "you good"], HOW_ARE_YOU, 45),
+        "hello": (["hello", "hi", "hey", "hello there", "hiya"], DIRECT["hello"], 45),
+    }
+    for key, (spellings, answers, budget) in extra.items():
+        added = 0
+        for _ in range(budget * 3):
+            if added >= budget:
+                break
+            if add_q(spellings[rng.randrange(len(spellings))], answers, tries=2):
+                added += 1
     # 2. FACTS (what is X)
     for q, answers in FACTS.items():
         for _ in range(18):
@@ -299,14 +358,14 @@ def build():
             add_q(q, answers, tries=3)
     # 4. jokes
     for q in JOKE_QUESTIONS:
-        for _ in range(42):
+        for _ in range(30):
             add_q(q, POOLS["joke"], tries=4)
     # 5. thanks / bye
     for q in THANKS:
-        for _ in range(13):
+        for _ in range(10):
             add_q(q, POOLS["thanks"], tries=3)
     for q in BYE:
-        for _ in range(11):
+        for _ in range(9):
             add_q(q, POOLS["bye"], tries=3)
     # 6. yes/no questions -> yes/no pools
     for q in YESNO:
@@ -355,7 +414,7 @@ def build():
     follow = ["ok", "okay", "cool", "nice", "interesting", "really", "are you sure",
               "why", "yes", "no", "maybe", "haha", "lol", "great", "wow"]
     for q in follow:
-        for _ in range(10):
+        for _ in range(9):
             add_q(q, DIRECT.get(q, POOLS["affirm"]), tries=3)
     return pairs
 
