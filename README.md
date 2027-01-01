@@ -117,7 +117,7 @@ python3 train.py --resume --align --lr 2e-3 --steps 2200
 | KV-cache logits vs autograd logits | max abs difference **7.0e-6** (threshold 1e-4) |
 | Greedy tokens, KV cache vs full recompute | identical |
 | Speed, 60-character reply | 84 ms cached vs 910 ms recompute → **10.8×** |
-| Chat API latency | 44–90 ms per reply (`curl` against `app.py`) |
+| Chat API latency | 50–120 ms per reply (`curl` against `app.py`) |
 | Peak training RSS | **385 MB** (budget 700 MB) |
 | Framework imports | none — `grep -rn "import torch\|tensorflow\|jax\|transformers" .` is empty |
 
@@ -147,8 +147,9 @@ python3 train.py --resume --align --lr 2e-3 --steps 2200
 * **KV cache.** `generate_fast` keeps per-layer K/V arrays, so each new character costs
   one token of work instead of a full recompute — 10.8× faster on a 60-character reply,
   and the logits still match the autograd forward to 7e-6.
-* **Prompt budgeting.** `app.py` sizes the history it prepends so that
-  `prompt + max_tokens` always fits inside `block_size` (128). If the prompt overflowed,
+* **Prompt budgeting.** `app.py` caps the history it prepends at 64 characters and then
+  spends whatever context is left on the reply, so `prompt + reply` always fits inside
+  `block_size` (128). If the prompt overflowed,
   the KV cache would be rebuilt every character and replies would take seconds.
 * **Corpus design.** Questions that must be answered exactly live in a `DIRECT` table and
   are never paired with random pool answers. Near-identical questions ("how are you",
