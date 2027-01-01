@@ -3,3 +3,4 @@ __pycache__/
 checkpoints/*.log
 corpus/*.tmp
 .DS_Store
+checkpoints/model.npz.best.npz
