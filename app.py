@@ -101,29 +101,43 @@ class Engine:
         }
 
     # ---------------- prompt building ----------------
-    def build_prompt(self, message, history, max_tokens):
+    HISTORY_BUDGET = 64   # characters of past turns we are willing to spend
+
+    def build_prompt(self, message, history):
+        """Recent history + the new user line.
+
+        The history gets at most HISTORY_BUDGET characters (roughly one exchange) so a
+        reply always has room inside block_size; the caller then caps generation at
+        whatever is left, which keeps the KV cache valid for the whole reply.
+        """
         block = self.model.config.block_size
-        budget = max(16, block - max_tokens - 8)
-        msg = " ".join(str(message).split())[:220]
-        head = f"User: {msg}\nMomo:"
-        tail = ["\n\n" + head]
-        used = len(head) + 2
+        msg = " ".join(str(message).split())[:180]
+        used = len(msg) + len("User: \nMomo:") + 2
         turns = []
-        for item in reversed(history or []):
+        items = list(history or [])
+        # defensive: a caller that appends the new message to history would otherwise
+        # duplicate the user line in the prompt
+        while items:
+            last = items[-1]
+            last_content = " ".join(str(last.get("content", "")).split())
+            if last.get("role") == "user" and last_content == msg:
+                items.pop()
+            else:
+                break
+        for item in reversed(items):
             role = item.get("role")
-            content = " ".join(str(item.get("content", "")).split())[:200]
-            if not content:
+            content = " ".join(str(item.get("content", "")).split())[:160]
+            if role not in ("user", "momo") or not content:
                 continue
             piece = f"User: {content}\n" if role == "user" else f"Momo: {content}\n\n"
-            if used + len(piece) > budget:
+            if used + len(piece) > min(self.HISTORY_BUDGET, block - 24):
                 break
             turns.append(piece)
             used += len(piece)
-            if role == "user":
-                # pair user+momo lines; a dangling user line is closed below
-                pass
-        prompt = "".join(reversed(turns)) + tail[0]
-        return prompt
+        prompt = "".join(reversed(turns))
+        if prompt:
+            prompt += "\n\n"
+        return prompt + f"User: {msg}\nMomo:"
 
     def chat(self, message, history=None, temperature=DEFAULT_TEMPERATURE,
              top_k=DEFAULT_TOP_K, max_tokens=DEFAULT_MAX_TOKENS):
@@ -133,12 +147,13 @@ class Engine:
             max_tokens = int(max(4, min(int(max_tokens), 120)))
             temperature = float(max(0.0, min(float(temperature), 1.5)))
             top_k = int(max(0, min(int(top_k), 100)))
-            prompt = self.build_prompt(message, history, max_tokens)
+            prompt = self.build_prompt(message, history)
             ids = tok.encode(prompt)
-            # never exceed the context: drop oldest characters if needed
-            keep = max(8, model.config.block_size - max_tokens)
-            if len(ids) > keep:
-                ids = ids[-keep:]
+            block = model.config.block_size
+            if len(ids) > block - 8:            # pathological prompt: keep the newest end
+                ids = ids[-(block - 8):]
+            # spend whatever context is left on the reply instead of dropping history
+            max_tokens = max(8, min(max_tokens, block - len(ids) - 1))
             t0 = time.time()
             gen = model.generate_fast(ids, max_tokens, tok,
                                       temperature=temperature, top_k=top_k,

@@ -225,7 +225,7 @@
     if(!text || busy) return;
     busy = true; sendBtn.disabled = true;
     bubble('user', text, '');
-    history.push({role:'user', content:text});
+    const priorHistory = history.slice(-8);   // history *before* this turn
     inEl.value=''; autosize();
     const t = typing();
     const t0 = performance.now();
@@ -235,7 +235,7 @@
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify({
           message: text,
-          history: history.slice(-8),
+          history: priorHistory,
           temperature: parseFloat(tempEl.value),
           top_k: parseInt(topkEl.value,10),
           max_tokens: parseInt(lenEl.value,10)
@@ -247,7 +247,7 @@
       else{
         const ms = data.ms!=null ? Math.round(data.ms) : Math.round(performance.now()-t0);
         bubble('momo', data.reply, ms + ' ms · ' + data.tokens_generated + ' chars');
-        history.push({role:'momo', content:data.reply});
+        history.push({role:'user', content:text}, {role:'momo', content:data.reply});
       }
     }catch(e){
       t.remove();

@@ -35,20 +35,20 @@ def reply(model, tok, message, history=None, temperature=0.0, top_k=0, max_new=9
           repetition_penalty=1.12):
     """Same prompt policy the web app uses: recent history + 'User: msg\\nMomo:'."""
     block = model.config.block_size
-    budget = max(16, block - max_new - 8)
     tail = f"User: {message.strip()}\nMomo:"
     used = len(tail) + 2
     pieces = []
     for role, content in reversed(history or []):
         piece = f"User: {content}\n" if role == "user" else f"Momo: {content}\n\n"
-        if used + len(piece) > budget:
+        if used + len(piece) > min(64, block - 24):
             break
         pieces.append(piece)
         used += len(piece)
-    prompt = "".join(reversed(pieces)) + "\n\n" + tail if pieces else tail
+    prompt = ("".join(reversed(pieces)) + "\n\n" + tail) if pieces else tail
     ids = tok.encode(prompt)
-    keep = max(8, block - max_new)
-    ids = ids[-keep:]
+    if len(ids) > block - 8:
+        ids = ids[-(block - 8):]
+    max_new = max(8, min(max_new, block - len(ids) - 1))
     gen = model.generate_fast(ids, max_new, tok, temperature=temperature, top_k=top_k,
                               repetition_penalty=repetition_penalty,
                               stop_strings=("User:", "\n"))
